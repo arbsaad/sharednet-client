@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { lstat, open, unlink } from "node:fs/promises";
+import { lstat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { resolveBaseUrl, sameOrigin } from "./api-client.ts";
@@ -7,7 +6,9 @@ import { CliError, localError } from "./errors.ts";
 import { MAX_MESSAGE_BYTES } from "./protocol/index.ts";
 import {
   ensureSecureDirectory,
+  isOwnerOnly,
   readSecureFile,
+  syncDirectory,
   writeSecureJson,
   type StoragePaths,
   type StoredRoomCredential,
@@ -67,10 +68,7 @@ async function secureParents(paths: StoragePaths, seat: Seat, create: boolean): 
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
       throw error;
     }
-    if (
-      process.platform === "win32" || info.isSymbolicLink() || !info.isDirectory() ||
-      info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0
-    ) {
+    if (!info.isDirectory() || !isOwnerOnly(info)) {
       throw localError("unsafe_credential_storage", "SharedNet local credential storage is not owner-only.");
     }
   }
@@ -162,13 +160,7 @@ export async function clearPendingReply(paths: StoragePaths, seat: Seat): Promis
   return withOutboxStorage(async () => {
     const path = outboxPath(paths, seat);
     if (await readPendingReply(paths, seat) === null) return;
-    const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
-    const directory = await open(dirname(path), constants.O_RDONLY | noFollow);
-    try {
-      await unlink(path);
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await unlink(path);
+    await syncDirectory(dirname(path));
   });
 }

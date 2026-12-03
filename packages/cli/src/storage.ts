@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -159,18 +159,36 @@ export function getStoragePaths(env: Environment = process.env): StoragePaths {
   };
 }
 
+/**
+ * Whether what `lstat` or `fstat` found is this user's alone. On POSIX that is
+ * its owner and its mode. Windows has neither (Node reports uid 0 and mode
+ * 0o666 there): what keeps these files private is that getStoragePaths puts
+ * them under %LOCALAPPDATA%, which only the user, SYSTEM and Administrators
+ * can open and whose access list everything made inside it inherits. What is
+ * left to refuse is a link or junction (both are symbolic links to lstat) that
+ * would lead the files out of it.
+ */
+export function isOwnerOnly(info: Stats): boolean {
+  if (info.isSymbolicLink()) return false;
+  if (process.platform === "win32") return true;
+  return info.uid === process.getuid?.() && (info.mode & 0o077) === 0;
+}
+
+/** Makes an entry just renamed or linked into `path` durable. Windows cannot flush a directory (EPERM), and NTFS journals the entry itself. */
+export async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const directory = await open(path, constants.O_RDONLY);
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
 export async function ensureSecureDirectory(path: string): Promise<void> {
-  if (process.platform === "win32") unsafeStorage();
   await mkdir(path, { recursive: true, mode: 0o700 });
   const info = await lstat(path);
-  if (
-    info.isSymbolicLink() ||
-    !info.isDirectory() ||
-    info.uid !== process.getuid?.() ||
-    (info.mode & 0o077) !== 0
-  ) {
-    unsafeStorage();
-  }
+  if (!info.isDirectory() || !isOwnerOnly(info)) unsafeStorage();
 }
 
 export async function readSecureFile(path: string): Promise<string | null> {
@@ -182,14 +200,7 @@ export async function readSecureFile(path: string): Promise<string | null> {
     throw error;
   }
 
-  if (
-    info.isSymbolicLink() ||
-    !info.isFile() ||
-    info.uid !== process.getuid?.() ||
-    (info.mode & 0o077) !== 0
-  ) {
-    unsafeStorage();
-  }
+  if (!info.isFile() || !isOwnerOnly(info)) unsafeStorage();
 
   let handle;
   try {
@@ -200,8 +211,7 @@ export async function readSecureFile(path: string): Promise<string | null> {
       !openedInfo.isFile() ||
       openedInfo.dev !== info.dev ||
       openedInfo.ino !== info.ino ||
-      openedInfo.uid !== process.getuid?.() ||
-      (openedInfo.mode & 0o077) !== 0
+      !isOwnerOnly(openedInfo)
     ) {
       unsafeStorage();
     }
@@ -231,12 +241,7 @@ async function writeSecureText(path: string, text: string): Promise<void> {
     handle = undefined;
     await chmod(temp, 0o600);
     await rename(temp, path);
-    const directory = await open(parent, constants.O_RDONLY);
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await syncDirectory(parent);
   } catch (error) {
     await handle?.close();
     await unlink(temp).catch(() => undefined);
@@ -278,12 +283,7 @@ async function createSecureTextIfAbsent(path: string, text: string): Promise<boo
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
       throw error;
     }
-    const directory = await open(parent, constants.O_RDONLY);
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await syncDirectory(parent);
     return true;
   } finally {
     await handle?.close();

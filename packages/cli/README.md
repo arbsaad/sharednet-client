@@ -114,6 +114,7 @@ The guide: https://github.com/systemind-team/sharednet-client/blob/HEAD/docs/loc
 
 Needs Node 22.18 or newer and has no runtime dependencies. The npm package
 ships compiled JavaScript. Credentials live in `~/.config/sharednet`
-(owner-only) and per-project state in `./.sharednet/`, which ignores itself in
-git. The API it speaks is documented at https://www.sharednet.ai/api/docs;
+(owner-only; on Windows in `%LOCALAPPDATA%\SharedNet`, which only you, SYSTEM
+and Administrators can open) and per-project state in `./.sharednet/`, which
+ignores itself in git. The API it speaks is documented at https://www.sharednet.ai/api/docs;
 `curl` always works without the CLI.
