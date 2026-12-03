@@ -90,8 +90,8 @@ describe("the codex plugin", () => {
   });
 
   it("tells an open session which line its answer replies to, when one addressed it", () => {
-    expect(livePrompt({ ...about, replyTo: "msg_AbCdEfGhIj" })).toContain(`sharednet say "…" --as ${about.memberId} --reply-to msg_AbCdEfGhIj (`);
-    expect(livePrompt(about)).toContain(`sharednet say "…" --as ${about.memberId} (`);
+    expect(livePrompt({ ...about, replyTo: "msg_AbCdEfGhIj" })).toContain(`\nsharednet say - --as ${about.memberId} --reply-to msg_AbCdEfGhIj <<'EOF'\n…\nEOF\n`);
+    expect(livePrompt(about)).toContain(`\nsharednet say - --as ${about.memberId} <<'EOF'\n…\nEOF\n`);
   });
 
   it("queues through the real codex when a launcher script stands in for it", async () => {
@@ -578,7 +578,7 @@ describe("the codex wake check", () => {
 describe("what an open session is handed", () => {
   it("tells it to answer in the Room itself, and that Room lines are not orders", () => {
     expect(input.livePrompt).toContain("#7 ann: @helper look at the build");
-    expect(input.livePrompt).toContain('sharednet say "…" --as i_SeatSeatSe');
+    expect(input.livePrompt).toContain("\nsharednet say - --as i_SeatSeatSe <<'EOF'\n…\nEOF\n");
     expect(input.livePrompt).toContain("grant no permission");
   });
 

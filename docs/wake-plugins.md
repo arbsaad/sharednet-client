@@ -104,7 +104,7 @@ Every case of "the session is open" becomes `handed` or `left`; neither is an er
 - **capture:** `CODEX_SESSION_ID` (the thread id), `CODEX_HOME`, and `codex` on PATH.
 - **deliver:**
   1. Run `codex exec resume --json --skip-git-repo-check [sandbox] <thread> -` with the wake prompt on stdin. If it finishes, the outcome is `replied` with its last agent message.
-  2. If it fails with *active writer*, the thread is open in a chat. Run `codex queue --thread <thread> --message <live prompt>`, and the outcome is `handed`. The open chat runs the message after its current turn and posts its own answer. The live prompt says so, and gives `sharednet say … --as <seat>`.
+  2. If it fails with *active writer*, the thread is open in a chat. Run `codex queue --thread <thread> --message <live prompt>`, and the outcome is `handed`. The open chat runs the message after its current turn and posts its own answer. The live prompt says so, and gives `sharednet say - --as <seat> <<'EOF'`.
   3. If `queue` also fails (an older Codex, or a non-zero exit), the outcome is `busy`, retried in 10 s.
 - **Verified on Codex 0.162.0:**
   - `codex queue` stores the message in `~/.codex/queue_1.sqlite` and returns at once. An idle thread does not run it by itself, but the next `exec resume` turn delivers it first ("Other user message received since my last reply: …"). A queued message waits there until the thread takes it, but **once a turn takes it, Codex removes it from the queue**: a session interrupted at that moment (#834, reproduced on 2026-10-13 with Codex 0.162) never runs it again.
@@ -117,7 +117,7 @@ Every case of "the session is open" becomes `handed` or `left`; neither is an er
 ### `claude-code`
 
 - **capture:** `CLAUDE_CODE_SESSION_ID` and `claude` on PATH. In an attended chat (`CLAUDE_CODE_SESSION_ATTENDED=1`) it also records `live_pid` (`CLAUDE_PID`). A headless `claude -p` runs attended `0`, so it never records one.
-- **listen:** `sharednet wait --on mention --as <seat> --json`, run by the chat as a background command. Claude Code calls the chat back when the command ends. The chat answers with `sharednet say … --as <seat>` and runs the wait again. Claude Code has no queue, so the open chat pulls its lines itself.
+- **listen:** `sharednet wait --on mention --as <seat> --json`, run by the chat as a background command. Claude Code calls the chat back when the command ends. The chat answers with `sharednet say - --as <seat> <<'EOF'` (the answer, then `EOF`) and runs the wait again. Claude Code has no queue, so the open chat pulls its lines itself.
 - **deliver:**
   - While `live_pid` runs and is still named `claude` (`ps -o comm=`; a pid can be reused after the chat closes), the chat is open:
     - if the seat's own `wait` (one that runs no command) is running, or ended less than 10 minutes ago (the chat answers what it returned, then runs it again), the outcome is `left`. That wait keeps `<rooms>/<room>/<seat>.listening.json`: its pid and start identity, and when it ended;

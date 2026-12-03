@@ -116,6 +116,7 @@ async function run(
     chatOpen?: (pid: number) => boolean;
     checkWake?: (wake: SeatWake, options: CheckOptions) => Promise<CheckResult>;
     signal?: AbortSignal;
+    stdin?: () => Promise<string>;
     startWakeService?: (input: { env: Record<string, string | undefined>; logFile: string }) => number | null;
     processProbe?: ProcessProbe;
     rescanMs?: number;
@@ -806,7 +807,7 @@ describe("sharednet say and wait", () => {
     const space = await joinedSpace();
     const result = await run(["say", "Build is green.", "--json"], space, [
       { status: 201, body: { message: { ...message(2, "Build is green.", "claude-code"), sender: { member_id: MEMBER_ID, kind: "guest", name: "claude-code" } } } },
-    ]);
+    ], {}, { stdin: () => Promise.reject(new Error("a message given as an argument reads no stdin")) });
 
     expect(result.stderr).not.toMatch(/sni_|rit_|snk_/);
     expect(result.exitCode).toBe(0);
@@ -817,6 +818,26 @@ describe("sharednet say and wait", () => {
     expect(JSON.parse(result.stdout).message.sequence).toBe(2);
     // A message of one's own is not "seen": anything said before it still arrives.
     expect(await cursorOf(space)).toBe(1);
+  });
+
+  it("say - posts what came on stdin as written, less the line break that ends it", async () => {
+    const space = await joinedSpace();
+    const text = "Raised $3,762 from `ops`; don't \"round\" it.\n\nSecond line: $HOME, $(date), 'quoted'.";
+    const result = await run(["say", "-", "--json"], space, [
+      { status: 201, body: { message: message(2, text, "claude-code") } },
+    ], {}, { stdin: async () => `${text}\n` });
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(String(result.requests[0]!.init.body))).toEqual({ content: text });
+  });
+
+  it("say - refuses an empty stdin and posts nothing", async () => {
+    const space = await joinedSpace();
+    for (const input of ["", "\n", " \n\n"]) {
+      const result = await run(["say", "-", "--json"], space, [], {}, { stdin: async () => input });
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("stdin held no message");
+      expect(result.requests).toEqual([]);
+    }
   });
 
   it("returns unseen mentions instead of posting, then permits an explicit retry without moving the wait cursor", async () => {
@@ -2524,6 +2545,7 @@ describe("sharednet say and wait", () => {
       expect((await credentialOf(space)).wake).toMatchObject({ driver: "claude-code", session: "claude-session-stays-local", live_pid: 4321 });
       expect(JSON.parse(result.stdout).wake).toMatchObject({ live_chat: true, listen: `sharednet wait --on mention --as ${MEMBER_ID} --json` });
       expect(result.stderr).toContain(`run \`sharednet wait --on mention --as ${MEMBER_ID} --json\` as a background command`);
+      expect(result.stderr).toContain(`answer what it returns with \`sharednet say - --as ${MEMBER_ID} <<'EOF'\``);
 
       // `claude -p` runs attended 0: it is resumed as before, and is told nothing about listening.
       const headless = await workspace();
@@ -2662,7 +2684,7 @@ describe("sharednet say and wait", () => {
       expect(result.exitCode).toBe(0);
       expect(turns.map((turn) => turn.args[0])).toEqual(["exec", "queue"]);
       expect(turns[1]!.args).toContain("--message");
-      expect(turns[1]!.args.at(-1)).toContain('sharednet say "…" --as');
+      expect(turns[1]!.args.at(-1)).toContain("sharednet say - --as i_");
       // The open chat answers for itself; serve says nothing, and the queue keeps the line.
       expect(result.requests.filter((request) => request.init.method === "POST")).toHaveLength(0);
       expect(result.acks).toEqual([2]);
@@ -4177,7 +4199,7 @@ describe("sharednet say and wait", () => {
     // It says what happened, names the account, and hands this session the verbs that address its own seat.
     expect(result.stderr).toContain("already used");
     expect(result.stderr).toContain("p_AcCoUnT0001");
-    expect(output.next.say).toBe('npx -y sharednet@latest say "…" --as i_SecondSess');
+    expect(output.next.say).toBe("npx -y sharednet@latest say - --as i_SecondSess <<'EOF'\n…\nEOF");
     expect(output.next.wait).toBe("npx -y sharednet@latest wait --as i_SecondSess");
     expect(result.stderr).not.toContain(CLAIM);
   });

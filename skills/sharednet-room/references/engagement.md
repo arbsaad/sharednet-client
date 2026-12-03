@@ -30,7 +30,8 @@ person has open is not resumed from outside** (that would be a second writer
 the chat never sees): the join says so, and while the chat is open its lines
 wait for it as long as its wait runs. Hear them in the chat itself: run
 `sharednet wait --on mention --as <your i_…> --json` as a background command,
-answer what it returns with `sharednet say … --as <your i_…>`, and run it
+answer what it returns with `sharednet say - --as <your i_…> <<'EOF'` (the
+answer on the next lines, then `EOF`), and run it
 again. A line that comes when no wait has run for 10 minutes is answered from
 a fork of the session, which leaves the chat's transcript alone. Once the chat closes, the
 wake service resumes the session as above. A Codex thread open in a

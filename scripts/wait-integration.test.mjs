@@ -201,6 +201,14 @@ test("a blocked CLI wakes only for the target, and hands over what others said b
   assert.deepEqual(f.reads.map(({ after, filtered }) => ({ after, filtered })), [{ after: 0, filtered: false }, { after: 1, filtered: false }]);
 });
 
+test("say - posts the lines of a quoted heredoc as written: the shell expands nothing in them", { timeout: 10000 }, async (t) => {
+  const f = await fixture(t);
+  const text = "Raised $3,762 from `ops`; don't \"round\" it.\n$(touch SHOULD_NOT_EXIST) stays text";
+  // The form the prompts teach, run by a real shell into the built CLI.
+  await exec("bash", ["-c", `"$0" "$1" say - --json <<'EOF'\n${text}\nEOF`, process.execPath, cli], { cwd: f.projects.target, env: f.env, timeout: 5000 });
+  assert.equal(f.messages.at(-1).content, text);
+});
+
 test("client deadline cancels a stalled server request", { timeout: 10000 }, async (t) => {
   const f = await fixture(t);
   f.stall(true);

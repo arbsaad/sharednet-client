@@ -622,7 +622,10 @@ export function openingPrompt(input: { seat: AgentSpec; seats: Array<AgentSpec &
       ? `You work in this directory (${CONTAINER_WORKSPACE}) in your own container. Use the SharedNet Room to record concise progress and the final completion claim:`
       : `You share this directory (${CONTAINER_WORKSPACE}) with the others, and only this one: each of you works in its own container, so what you install elsewhere is yours alone. Talk to them only through the Room, with the sharednet command:`,
     "  sharednet read --last 30 --json    what has been said",
-    '  sharednet say "…" --json          say something; keep it short',
+    "  sharednet say - --json <<'EOF'     say something; keep it short",
+    "…",
+    "EOF",
+    "The message is the lines before EOF, posted as written. Use this form even for one line: inside quotes the shell would rewrite $ and backticks.",
     ...(input.roomType === "compiled" ? [COMPILED_HELP] : []),
     ...roomRules(input),
   ].join("\n");

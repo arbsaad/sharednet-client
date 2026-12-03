@@ -6,7 +6,7 @@ export const TASK_PROFILE = String.raw`# SharedNet cooperative task gate (not a 
 [ -n "$SHAREDNET_TASK_FILE" ] && [ -s "$SHAREDNET_TASK_FILE" ] && return 0
 _sn_communication_only() {
   [[ "$BASH_EXECUTION_STRING" =~ ^[[:space:]]*(/usr/local/bin/)?sharednet([[:space:]]|$) ]] || return 1
-  local c quote='' escaped=0
+  local c quote='' escaped=0 line
   while IFS= read -r -n 1 c; do
     if [[ "$quote" == "'" ]]; then
       [[ "$c" == "'" ]] && quote=''
@@ -21,7 +21,14 @@ _sn_communication_only() {
     fi
     case "$c" in
       "'"|'"') quote="$c" ;;
-      ';'|'&'|'|'|'<'|'>'|'('|')'|'#') return 1 ;;
+      '<')
+        # <<'EOF' ending the line (sharednet say -): the lines up to EOF are its message as written, never commands.
+        IFS= read -r line; [[ "$line" == "<'EOF'" ]] || return 1
+        while IFS= read -r line && [[ "$line" != EOF ]]; do :; done
+        [[ "$line" == EOF ]] || return 1
+        while IFS= read -r line; do [[ -z "$line" ]] || return 1; done
+        return 0 ;;
+      ';'|'&'|'|'|'>'|'('|')'|'#') return 1 ;;
       '') break ;;
     esac
   done <<< "$BASH_EXECUTION_STRING"

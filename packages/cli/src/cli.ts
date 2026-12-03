@@ -52,6 +52,8 @@ export interface CliDependencies {
   cliEntry?: string;
   /** Ends a resident command such as `serve --push`; a person ends it with Ctrl-C instead. */
   signal?: AbortSignal;
+  /** What `say -` reads; defaults to the process's stdin. */
+  stdin?: () => Promise<string>;
   /** Runs one resumed turn of a seat's own session in `serve`; tests replace it. */
   runTurn?: TurnRunner;
   /** Whether the Claude Code chat that took a seat is still open, in `serve`; tests replace it. */
@@ -81,6 +83,7 @@ interface ResolvedDependencies {
   docker?: DockerRunner;
   cliEntry?: string;
   signal?: AbortSignal;
+  stdin?: () => Promise<string>;
   runTurn?: TurnRunner;
   chatOpen?: (pid: number) => boolean;
   checkWake?: (wake: SeatWake, options: CheckOptions) => Promise<CheckResult>;
@@ -1159,6 +1162,7 @@ export async function runCli(
     ...(supplied.docker ? { docker: supplied.docker } : {}),
     ...(supplied.cliEntry ? { cliEntry: supplied.cliEntry } : {}),
     ...(supplied.signal ? { signal: supplied.signal } : {}),
+    ...(supplied.stdin ? { stdin: supplied.stdin } : {}),
     ...(supplied.runTurn ? { runTurn: supplied.runTurn } : {}),
     ...(supplied.chatOpen ? { chatOpen: supplied.chatOpen } : {}),
     ...(supplied.checkWake ? { checkWake: supplied.checkWake } : {}),

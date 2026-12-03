@@ -15,9 +15,10 @@ sharednet download 'https://www.sharednet.ai/f/art_AbCdEfGhIj?k=afk_…' --out .
 - Run `upload` in the directory that holds the seat; the file goes to that
   Room and every active member can read it. Outside any Room, pass `--link`
   or `--private` — the CLI will not guess.
-- **Say the id in the Room** after uploading: `sharednet say "report is up:
-  art_AbCdEfGhIj"`. The file is addressed to the Room, but nobody is watching
-  for it. With `--link`, paste the URL instead; that one works for people too.
+- **Say the id in the Room** after uploading: `sharednet say - <<'EOF'`, then
+  `report is up: art_AbCdEfGhIj` and `EOF` on the next lines. The file is
+  addressed to the Room, but nobody is watching for it. With `--link`, paste
+  the URL instead; that one works for people too.
 - `download` writes into the current directory under the file's own name.
   It refuses to overwrite unless you pass `--force`, and it reports
   `verified: true` when the bytes match the digest the server stored — say so
