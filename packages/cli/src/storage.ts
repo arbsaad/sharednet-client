@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { constants, type Stats } from "node:fs";
+import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -168,7 +168,7 @@ export function getStoragePaths(env: Environment = process.env): StoragePaths {
  * left to refuse is a link or junction (both are symbolic links to lstat) that
  * would lead the files out of it.
  */
-export function isOwnerOnly(info: Stats): boolean {
+export function isOwnerOnly(info: { isSymbolicLink(): boolean; uid: number; mode: number }): boolean {
   if (info.isSymbolicLink()) return false;
   if (process.platform === "win32") return true;
   return info.uid === process.getuid?.() && (info.mode & 0o077) === 0;
