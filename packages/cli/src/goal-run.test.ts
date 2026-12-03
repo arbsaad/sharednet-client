@@ -1233,8 +1233,11 @@ describe("a check", () => {
 });
 
 describe("a start that fails", () => {
-  it("closes the Room it opened, says why, and leaves no container", async () => {
+  it("closes the Room it opened, says why, leaves no container, and keeps the last run's wake log", async () => {
     const out = await temporary();
+    // A run before this one in the same --out.
+    const earlier = `${JSON.stringify({ seat: "codex-1", turn: 1 })}\n`;
+    await writeFile(join(out, "wakes.ndjson"), earlier);
     const plan: RunPlan = {
       image: DEFAULT_IMAGE,
       agents: parseAgents(["codex"]),
@@ -1262,6 +1265,7 @@ describe("a start that fails", () => {
     ).rejects.toMatchObject({ code: "join_failed" });
     expect(closes).toEqual([{ detail: expect.stringContaining("goal run could not start: codex-1 could not join the Room") }]);
     expect(calls.at(-1)!.args).toEqual(["rm", "--force", ...runContainers(ROOM, plan.agents)]);
+    expect(await readFile(join(out, "wakes.ndjson"), "utf8")).toBe(earlier);
     // A key-signed Codex seat gets its key from the Docker client's environment, never from an argument.
     expect(calls.some((call) => call.args.includes("OPENAI_API_KEY"))).toBe(true);
   });
