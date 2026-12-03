@@ -1,6 +1,7 @@
 // @vitest-environment node
 
-import { mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,10 +13,13 @@ import {
   getOrCreateInstallationSecret,
   getStoragePaths,
   listSessions,
+  readProjectRoom,
   readRoomCredential,
   readStoredApiCredential,
+  writeProjectRoomState,
   writeSession,
   writeStoredApiCredential,
+  type ProjectRoomState,
   type StoredApiCredential,
 } from "./storage.ts";
 
@@ -187,5 +191,43 @@ describe("secure local state", () => {
     await writeStoredApiCredential(paths, credential("p_next"));
     expect(await readFile(first!)).toEqual(before);
   });
+});
 
+describe("the directory's Room", () => {
+  const seat = (member_id: string, last_sequence: number): ProjectRoomState => ({
+    schema_version: 1, base_url: "https://www.sharednet.ai", room_id: "rom_SharedRoom1", member_id, last_sequence,
+  });
+
+  it("keeps every seat that joins at once, and never moves a seat's cursor back", async () => {
+    const cwd = await fixtureRoot();
+    const ids = Array.from({ length: 8 }, (_, index) => `i_Seat${index}`);
+    await Promise.all(ids.map((id, index) => writeProjectRoomState(cwd, seat(id, index))));
+    expect(Object.keys((await readProjectRoom(cwd))!.seats).sort()).toEqual(ids);
+
+    // Saves that cross, then one that read its cursor before them all.
+    await Promise.all([12, 3, 40, 7].map((sequence) => writeProjectRoomState(cwd, seat("i_Seat0", sequence))));
+    await writeProjectRoomState(cwd, seat("i_Seat0", 5));
+    const seats = (await readProjectRoom(cwd))!.seats;
+    expect(seats.i_Seat0!.last_sequence).toBe(40);
+    expect(Object.keys(seats)).toHaveLength(ids.length);
+  });
+
+  it("waits for a holder whose process it cannot see, and takes over a hold left behind", async () => {
+    const cwd = await fixtureRoot();
+    const lock = join(cwd, ".sharednet", "room-lock");
+    // A seat in another container holds it: its pid is nobody in this one.
+    const holder = join(lock, `999999-${randomUUID()}`);
+    await mkdir(lock, { recursive: true });
+    await writeFile(holder, "");
+    let written = false;
+    const write = writeProjectRoomState(cwd, seat("i_Seat0", 1)).then(() => { written = true; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(written).toBe(false);
+
+    // As a crash leaves it: never released, and held far longer than a write takes.
+    const long = new Date(Date.now() - 60_000);
+    await utimes(holder, long, long);
+    await write;
+    expect((await readProjectRoom(cwd))!.seats.i_Seat0!.last_sequence).toBe(1);
+  });
 });

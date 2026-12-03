@@ -695,6 +695,7 @@
     "docs/verification.md",
     "scripts/wait-integration.test.mjs",
     "packages/cli/src/board-controls.ts",
+    "packages/cli/src/control-lock.ts",
     "packages/cli/src/board-controls.test.ts",
     "packages/cli/src/task-guard.ts",
     "packages/cli/src/task-guard.test.ts",

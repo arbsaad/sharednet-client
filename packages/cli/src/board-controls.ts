@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as pause } from "node:timers/promises";
+import { withControlLock } from "./control-lock.ts";
 import { localError } from "./errors.ts";
 import { getStoragePaths } from "./storage.ts";
 import { mentions } from "./triggers.ts";
@@ -157,55 +157,6 @@ async function atomic(path: string, data: string) {
   const temporary = path + "." + randomUUID();
   await writeFile(temporary, data, { mode: 0o600 });
   await rename(temporary, path);
-}
-async function ownerRunning(pid: number): Promise<boolean> {
-  try { process.kill(pid, 0); }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-  // A container without an init/reaper can retain dead children as zombies.
-  if (process.platform === "linux") {
-    try {
-      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
-      if (["Z", "X"].includes(stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3))) return false;
-    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; }
-  }
-  return true;
-}
-/** A populated directory is published atomically; removing only an owner's unique file
- * makes concurrent dead-owner recovery safe. Each agent's state lives in its PID namespace. */
-export async function withControlLock<T>(paths: Pick<ControlPaths, "root">, kind: "read" | "task" | "handed" | "credential", work: () => Promise<T>): Promise<T> {
-  await mkdir(paths.root, { recursive: true, mode: 0o700 });
-  const lock = join(paths.root, `${kind}-lock`), deadline = Date.now() + 30_000;
-  const candidate = await mkdtemp(join(paths.root, `${kind}-candidate-`));
-  const owner = `${process.pid}-${randomUUID()}`;
-  await writeFile(join(candidate, owner), "", { mode: 0o600 });
-  let acquired = false;
-  const empty = async () => {
-    try { await rmdir(lock); } catch (error) {
-      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    }
-  };
-  try {
-    while (!acquired) {
-      try { await rename(candidate, lock); acquired = true; }
-      catch (error) {
-        if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-        const owners = await readdir(lock).catch(error => { if (error.code === "ENOENT") return []; throw error; });
-        for (const entry of owners) {
-          if (!/^\d+-[a-f0-9-]+$/.test(entry)) continue;
-          if (!await ownerRunning(Number(entry.split("-")[0]))) await unlink(join(lock, entry)).catch(error => { if (error.code !== "ENOENT") throw error; });
-        }
-        await empty();
-        if (Date.now() >= deadline) throw localError("local_state_busy", `Another ${kind} operation is still running. Retry after it completes.`);
-        await pause(10);
-      }
-    }
-    return await work();
-  } finally {
-    if (acquired) {
-      await unlink(join(lock, owner));
-      await empty();
-    } else await rm(candidate, { recursive: true, force: true });
-  }
 }
 export async function noteRead(paths: ControlPaths, sequence: number): Promise<void> {
   if (!Number.isSafeInteger(sequence) || sequence < 0) return;
