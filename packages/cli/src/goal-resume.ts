@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { localError } from "./errors.ts";
 import { claimsInWords } from "./goal.ts";
 import type { AgentSpec, Driver, Usage } from "./goal-run.ts";
+import { standingRule, type Claims } from "./modules/standing.ts";
 
 /**
  * `goal run --resume-from <record>`: the next Goal for a swarm that has already worked.
@@ -265,6 +266,8 @@ export function resumePrompt(input: {
   rules: readonly string[] | null;
   /** In the same Room: the seat took up the member it was there, so it speaks from the same seat. */
   sameSeat?: boolean;
+  /** `standing` when claims stand until taken back (modules/standing.ts). */
+  claims?: Claims;
 }): string {
   const others = input.seats.filter((name) => name !== input.seat);
   const same = others.filter((name) => input.resumed.has(name));
@@ -293,7 +296,7 @@ export function resumePrompt(input: {
     `- The team: ${team}`,
     `- Your container is new. Programs you left running are gone, and so is anything installed outside your home directory and ${input.workspace}.`,
     `- This Room ends when the first of these happens: ${claim.shown.join("; ")}.`,
-    ...(claim.imperative !== null ? [`- ${claim.imperative} in the Room only when you believe the new goal is met: saying it runs the check.`] : []),
+    ...(claim.imperative !== null ? [`- ${input.claims === "standing" ? standingRule(claim.imperative) : `${claim.imperative} in the Room only when you believe the new goal is met: saying it runs the check.`}`] : []),
     ...(input.rules === null
       ? ["", "How you talk in the Room and how you are woken are as they were."]
       : ["", "How the Room works has changed too:", ...input.rules]),

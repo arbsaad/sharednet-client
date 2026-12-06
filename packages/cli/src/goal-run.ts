@@ -996,10 +996,13 @@ export interface GoalRunInput {
   restMs?: number;
   /**
    * Whose claim ends the Goal. `any` (left out): the first seat to say a `said` trigger, as before.
-   * `all`: only when every seat has said it and stands by it; a seat withdraws by saying anything else.
+   * `all`: only when every seat has said it and stands by it; how a seat withdraws is `claims`.
    */
   saidBy?: "any" | "all";
-  /** `standing` (modules/standing.ts), with `saidBy: "all"`: a claim stands until taken back, and its seat rests until named. */
+  /**
+   * With `saidBy: "all"` (modules/standing.ts). `standing` (left out): a claim stands until taken back, and its seat rests
+   * until named. `literal`: the rule before it, a claim stands only while it is its seat's latest line.
+   */
   claims?: Claims;
   /** A canonical treatment selected by --harness-mode. Omission preserves legacy ad-hoc flags. */
   harnessMode?: GoalRunHarnessResolution;
@@ -1092,7 +1095,9 @@ export async function runGoal(
   // Whose claim ends the Goal: any one seat's (as always), or only every seat's together.
   const saidBy = input.saidBy ?? "any";
   if (saidBy === "all" && !input.until.some((trigger) => trigger.startsWith("said "))) throw localError("invalid_arguments", "--said-by all needs a claim to count: add --until \"said: DONE\".");
-  if (input.claims && (saidBy !== "all" || input.harnessMode || input.roomType === "compiled" || input.resume)) throw localError("invalid_arguments", "--claims standing needs --said-by all, in a plain board Room without --harness-mode or --resume-from.");
+  const claims = input.claims ?? (saidBy === "all" ? "standing" : undefined);
+  if (claims && saidBy !== "all") throw localError("invalid_arguments", "--claims needs --said-by all.");
+  if (claims === "standing" && (input.harnessMode || input.roomType === "compiled")) throw localError("invalid_arguments", "--claims standing is for plain board Rooms: not a frozen --harness-mode or a compiled Room.");
   // What the prompts and the controls take: nothing at all for an ordinary run.
   const selfLoop = loop === "self" ? { loop, restMs } : {};
   if (
@@ -1546,7 +1551,7 @@ export async function runGoal(
     };
 
     // --claims standing: whose claim stands (kept by the watcher), when the last turn ended, and wakes not taken per seat.
-    const board = input.claims ? new ClaimBoard(records) : null;
+    const board = claims === "standing" ? new ClaimBoard(records) : null;
     let idleSince = 0;
     const heldWakes: Record<string, number> = {};
 
@@ -1586,7 +1591,7 @@ export async function runGoal(
       seat.health.down_s += Math.max(0, Math.round((dependencies.now().getTime() - since) / 1_000));
     };
     const seatLoop = async (seat: SeatRecord) => {
-      let prompt = openingPrompt({ seat, seats: records, roomType: input.roomType, roomId: input.roomId, goal: input.goal, goalSequence: input.goalSequence, until: input.until, mentionGate: input.mentionGate, taskGate: input.taskGate, messageRouting, turnPolicy, modules, ...selfLoop, ...(saidBy === "all" ? { saidBy } : {}), ...(board ? { claims: input.claims } : {}) });
+      let prompt = openingPrompt({ seat, seats: records, roomType: input.roomType, roomId: input.roomId, goal: input.goal, goalSequence: input.goalSequence, until: input.until, mentionGate: input.mentionGate, taskGate: input.taskGate, messageRouting, turnPolicy, modules, ...selfLoop, ...(saidBy === "all" ? { saidBy } : {}), ...(board ? { claims } : {}) });
       // A seat taken up again resumes its own session with the new goal and what has changed; a seat
       // that starts fresh in such a run gets the whole opening, and is told the swarm has worked before.
       let taken = resume?.seats.get(seat.name) ?? null;
@@ -1605,6 +1610,7 @@ export async function runGoal(
             goal: input.goal, goalSequence: input.goalSequence, until: input.until, today: dependencies.now().toISOString().slice(0, 10),
             rules: controls === input.resume.source.controls ? null : roomRules({ seat, seats: records, mentionGate: input.mentionGate, taskGate: input.taskGate, messageRouting, turnPolicy, modules, ...selfLoop }),
             ...sameSeat,
+            ...(board ? { claims } : {}),
           });
           seat.session_id = taken.sessionId;
           resumeRecord.seats[seat.name] = { resumed: true, session_id: taken.sessionId, baseline: taken.baseline, prompt_sha256: sha256(again) };
@@ -1850,7 +1856,7 @@ export async function runGoal(
           // Only a run whose seats loop on their own says so: an ordinary run's record is what it was.
           ...(loop === "self" ? { loop, rest_s: Math.round(restMs / 1000) } : {}),
           ...(saidBy === "all" ? { said_by: saidBy } : {}),
-          ...(board ? { claims: input.claims, held_wakes: heldWakes } : {}),
+          ...(board ? { claims, held_wakes: heldWakes } : {}),
           mention_gate: input.mentionGate ?? false,
           task_gate: input.taskGate ?? false,
           message_routing: messageRouting,

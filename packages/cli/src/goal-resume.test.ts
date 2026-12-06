@@ -230,6 +230,12 @@ describe("what a resumed swarm is told", () => {
     expect(prompt).not.toContain("only when you believe");
   });
 
+  it("tells a seat taken up under --said-by all that its claim stands until taken back", () => {
+    const prompt = resumePrompt({ ...base, claims: "standing" });
+    expect(prompt).toContain('- Say "DONE" in the Room only when you believe the goal is met. Your claim then stands until you begin a message with NOT followed by your claim');
+    expect(prompt).not.toContain("saying it runs the check");
+  });
+
   it("says the Room is the same when the next goal is said in the earlier Goal's own Room", () => {
     const prompt = resumePrompt({ ...base, roomId: EARLIER_ROOM, goalSequence: 41 });
     expect(prompt).toContain(`- The Room is the same, ${EARLIER_ROOM}: the earlier goal has ended and this is its next one, at message #41. Everything before #41 belongs to the earlier Goal.`);

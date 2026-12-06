@@ -1,14 +1,15 @@
 /**
- * `goal run --said-by all --claims standing`, off unless asked for: a claim stands until its seat takes it back, and a
- * seat whose claim stands is woken only by a line that names it. Without it, `--said-by all` keeps its literal rule (D6).
+ * `goal run --said-by all`, `--claims standing` unless `--claims literal`: a claim stands until its seat takes it back, and
+ * a seat whose claim stands is woken only by a line that names it. `literal` is the rule before it (D6): a claim stands
+ * only while it is its seat's latest line.
  */
 import { localError } from "../errors.ts";
 
-export type Claims = "standing";
+export type Claims = "standing" | "literal";
 
 export function parseClaims(raw: string | undefined): Claims | undefined {
-  if (raw === undefined || raw === "standing") return raw;
-  throw localError("invalid_arguments", "--claims is standing.");
+  if (raw === undefined || raw === "standing" || raw === "literal") return raw;
+  throw localError("invalid_arguments", "--claims is standing or literal.");
 }
 
 /** Once every claim stands, the Room ends when no turn has run for this long: a turn a seat was named into finishes first. */
