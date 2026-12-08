@@ -20,6 +20,7 @@ import {
   codexSessionUsage,
   containerName,
   discoverCodeProvenance,
+  dockerRunner,
   freshTokens,
   gatewayTemplate,
   keyPlaceholders,
@@ -127,6 +128,22 @@ describe("--agent", () => {
 });
 
 describe("a turn", () => {
+  it("that docker cannot even be started for has failed, as when docker is not there: it does not stop its seat", async () => {
+    // Past what one command line holds (one argument: 128 KB on Linux; all of them: 1 MB on macOS) Node throws E2BIG
+    // instead of saying it. Thrown, it ended the seat's loop for good, with no failed turn on record (2026-12-07).
+    const bin = await mkdtemp(join(tmpdir(), "goal-run-docker-"));
+    try {
+      await writeFile(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const docker = dockerRunner({ PATH: `${bin}:/usr/bin:/bin` });
+      expect(await docker(["exec", "codex-1", "codex", "exec", "-"], { input: "the prompt" })).toMatchObject({ code: 0 });
+      const result = await docker(["exec", "codex-1", "codex", "exec", "x".repeat(4 * 1024 * 1024)]);
+      expect(result).toMatchObject({ code: 127, stdout: "" });
+      expect(result.stderr).toMatch(/^docker could not be started: spawn E2BIG/);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
   it("starts a harness with nothing asked of a person, and resumes the same session on the next wake", () => {
     const codex = { name: "codex-1", driver: "codex" as const, model: "gpt-6-luna" };
     expect(turnCommand(codex, null)).toEqual([

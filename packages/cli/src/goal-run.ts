@@ -10,7 +10,7 @@ import { ClaimBoard, QUIET_MS, restingNote, standingRule, type Claims } from "./
 import { seatLabel } from "./modules/team.ts";
 import { reachable, topologyHelp } from "./modules/topology.ts";
 import { TASK_HELP, MENTION_HELP, TASK_PROFILE, TASK_HOOK, TASK_HOOK_SETTINGS } from "./task-guard.ts";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -95,7 +95,17 @@ export function dockerRunner(baseEnv: Record<string, string | undefined>): Docke
   const { SHAREDNET_API_KEY: _ownerKey, ...clientEnv } = baseEnv;
   return (args, options = {}) =>
     new Promise((resolveRun) => {
-      const child = spawn("docker", [...args], { env: { ...clientEnv, ...options.env } as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] });
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = spawn("docker", [...args], { env: { ...clientEnv, ...options.env } as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] });
+      } catch (error) {
+        // Node throws some failures to start a program instead of emitting them: a command line longer than the
+        // system takes (E2BIG), or no memory to fork (ENOMEM). Thrown here, it rejected the seat's turn and the seat
+        // stopped for good, with no failed turn on record and nothing said (2026-12-07: a seat of 32, woken with a
+        // 150 KB prompt by a build that still put the prompt on the command line). It is a command that failed.
+        resolveRun({ code: 127, stdout: "", stderr: `docker could not be started: ${error instanceof Error ? error.message : String(error)}` });
+        return;
+      }
       let stdout = "";
       let stderr = "";
       let partial = "";
