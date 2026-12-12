@@ -773,6 +773,10 @@
     "docs/your-own-swarm.md",
     ".github/workflows/challenges-hand-in.yml",
     "scripts/challenges-hand-in.mjs",
-    "scripts/challenges-hand-in.test.mjs"
+    "scripts/challenges-hand-in.test.mjs",
+    "packages/cli/src/instance-events.ts",
+    "packages/cli/src/instance-events.test.ts",
+    "scripts/stream-integration.test.mjs",
+    "docs/stream-delivery.md"
   ]
 }

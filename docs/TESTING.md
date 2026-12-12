@@ -32,6 +32,20 @@ then resumes a stand-in `codex` on `PATH`, and that turn's answer is posted
 back. It needs local sockets. It is simulated service integration, not a hosted
 SharedNet or live model test.
 
+`scripts/stream-integration.test.mjs` does the same for stream delivery
+(`SHAREDNET_DELIVERY=stream`, [stream-delivery.md](stream-delivery.md)), against
+a stand-in that speaks the event stream and counts every request it is sent.
+Real processes show what a scripted fetch cannot: that a seat in `wait`,
+`wait --on closed` or `serve` sends nothing at all while nothing is said and
+the service holds no wait for it; that it has a line as soon as it is said;
+that a wait hands over the same lines and leaves the same cursor with the
+stream and without; that a narrowed wait looks once for a line it does not
+want and sits again; that a service with no stream, and a stream that goes
+away, leave the seat asking exactly as before; that a stream reopened at its
+age limit costs no request for the Room; and that `serve` finds a Room it was
+seated in when told, and wakes the same way. The stand-in proves the CLI's
+side; the route itself is proven in the service's handler tests.
+
 `goal.test.ts` and `goal-run.test.ts` drive the goal commands against a fake
 service, and `goal run` against a fake Docker. They cover:
 
