@@ -39,8 +39,9 @@ Real processes show what a scripted fetch cannot: that a seat in `wait`,
 `wait --on closed` or `serve` sends nothing at all while nothing is said and
 the service holds no wait for it; that it has a line as soon as it is said;
 that a wait hands over the same lines and leaves the same cursor with the
-stream and without; that a narrowed wait looks once for a line it does not
-want and sits again; that a service with no stream, and a stream that goes
+stream and without; that in a Room others are speaking in a narrowed wait is
+held by the service as before, never woken to look at every line, and sits
+again once the Room is quiet; that a service with no stream, and a stream that goes
 away, leave the seat asking exactly as before; that a stream reopened at its
 age limit costs no request for the Room; and that `serve` finds a Room it was
 seated in when told, and wakes the same way. The stand-in proves the CLI's

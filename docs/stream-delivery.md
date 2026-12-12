@@ -36,6 +36,12 @@ The worst it can do is what happened without it.
   service writes a line about every 15 seconds.
 - **A command that has only just started** gives the stream up to two seconds
   to speak before it asks for itself.
+- **A narrowed wait in a busy Room** (`wait --on mention`, `--from-instance`,
+  `--grep`, a driven `serve` seat) is held by the service as before. Told of
+  every line, it would look at each one and find nothing it wanted, which is
+  more requests than asking ever made. So after one look that finds nothing it
+  is held, filtered by the service, exactly as without the stream; once a held
+  wait ends with nothing said at all, it sits again.
 
 ## What it changes, measured
 

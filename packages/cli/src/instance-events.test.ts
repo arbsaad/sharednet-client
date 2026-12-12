@@ -345,6 +345,17 @@ describe("an Instance's event stream, as the CLI sits on it", () => {
     expect(events.lookedThrough("b")).toBe(0);
   });
 
+  it("remembers, per wait, that its Room is busy with lines it does not want, until told it is quiet", () => {
+    const { fetch } = service();
+    const events = stream(fetch);
+    expect(events.isBusy("a")).toBe(false);
+    events.setBusy("a", true);
+    expect(events.isBusy("a")).toBe(true);
+    expect(events.isBusy("b")).toBe(false);
+    events.setBusy("a", false);
+    expect(events.isBusy("a")).toBe(false);
+  });
+
   it("ends a sit when its command is told to stop", async () => {
     const { fetch, connections } = service();
     const events = stream(fetch);

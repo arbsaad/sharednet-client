@@ -54,6 +54,7 @@ export class InstanceEvents {
   /** For a wait that wants only some of what is said: how far it has looked and found nothing it wanted. */
   private readonly looked = new Map<string, number>();
   private readonly settling = new Set<() => void>();
+  private readonly busy = new Set<string>();
   private state: State = "opening";
   private seated = true;
   private connection: AbortController | null = null;
@@ -112,6 +113,20 @@ export class InstanceEvents {
 
   noteLooked(key: string, through: number): void {
     if (through > this.lookedThrough(key)) this.looked.set(key, through);
+  }
+
+  /**
+   * Whether a narrowed wait's Room is being spoken in by others. Told of every line, such a wait
+   * would look at each one and find nothing it wanted: more requests than asking ever made. So
+   * while its Room is busy the service holds it, as before, and it sits again once it is quiet.
+   */
+  isBusy(key: string): boolean {
+    return this.busy.has(key);
+  }
+
+  setBusy(key: string, busy: boolean): void {
+    if (busy) this.busy.add(key);
+    else this.busy.delete(key);
   }
 
   /**

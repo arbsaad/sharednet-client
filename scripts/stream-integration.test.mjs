@@ -277,25 +277,58 @@ test("what a wait hands over and where it leaves the cursor are the same with th
   assert.equal(polled.cursor, 2);
 });
 
-test("a wait narrowed to what addresses the seat looks once for a line that does not, then sits again", { timeout: 20000 }, async (t) => {
-  const f = await fixture(t);
-  const since = f.mark();
-  const waiting = f.start(["wait", "--on", "mention", "--json"]);
-  await f.until(() => f.streams.size === 1, () => `the wait never opened its stream: ${waiting.stderr()}`);
-  await delay(300);
-  f.say(f.roomA, "not for the seat");
-  await f.until(() => waitsIn(since()).length === 1, "the seat never looked after the ring");
-  await delay(600);
-  // One look for the line that did not match, and no loop of looks after it.
-  assert.equal(waitsIn(since()).length, 1, JSON.stringify(waitsIn(since())));
-  assert.equal(waiting.child.exitCode, null, "a line that did not address the seat ended its wait");
-  f.say(f.roomA, "for the seat", { mention: true });
-  const result = await waiting.done;
-  assert.equal(result.code, 0, result.stderr);
-  // The match woke it; what was said before it came along, as it does when polling.
-  assert.match(result.stdout, /not for the seat/);
-  assert.match(result.stdout, /for the seat/);
-  assert.deepEqual(held(since()), [], "a filtered wait on the stream was held by the service");
+test("in a Room others are speaking in, a narrowed wait is held by the service as before, not woken to look at every line, and sits again once the Room is quiet", { timeout: 150000 }, async (t) => {
+  const run = async (delivery) => {
+    const f = await fixture(t, { delivery });
+    const waiting = f.start(["wait", "--on", "mention", "--json"]);
+    if (delivery === false) await f.until(() => f.waits.length === 1, () => `the polling wait never asked: ${waiting.stderr()}`);
+    else await f.until(() => f.streams.size === 1, () => `the wait never opened its stream: ${waiting.stderr()}`);
+    await delay(400);
+    const quietBefore = f.waits.length;
+
+    // Fifteen lines in three seconds, none of them for this seat.
+    const since = f.mark();
+    for (let line = 1; line <= 15; line += 1) {
+      f.say(f.roomA, `chatter ${line}`);
+      await delay(200);
+    }
+    await delay(500);
+    const whileBusy = waitsIn(since());
+    const heldWhileBusy = f.waits.length;
+    assert.equal(waiting.child.exitCode, null, "lines that did not address the seat ended its wait");
+
+    // Then nothing: a seat on the stream is let go by the service and sits again, sending nothing.
+    let sitsAgain = null;
+    if (delivery !== false) {
+      await f.until(() => f.waits.length === 0, () => `the seat never went back to sitting: ${JSON.stringify(since())}`, 70000);
+      const afterQuiet = f.mark();
+      await delay(3000);
+      sitsAgain = { requests: afterQuiet(), held: f.waits.length };
+    }
+    f.say(f.roomA, "this one is for the seat", { mention: true });
+    const result = await waiting.done;
+    return { quietBefore, whileBusy, heldWhileBusy, sitsAgain, code: result.code, stdout: result.stdout, stderr: result.stderr };
+  };
+  const [polled, streamed] = await Promise.all([run(false), run(true)]);
+  assert.equal(polled.code, 0, polled.stderr);
+  assert.equal(streamed.code, 0, streamed.stderr);
+  // Asking: the wait the service already held stays held through all fifteen lines.
+  assert.deepEqual(polled.whileBusy, []);
+  assert.equal(polled.heldWhileBusy, 1);
+  // On the stream: nothing held before; then one look for the first line and one wait held by the
+  // service, as when asking, however many more lines are said. Never a look per line.
+  assert.equal(streamed.quietBefore, 0);
+  assert.equal(streamed.whileBusy.length, 2, JSON.stringify(streamed.whileBusy));
+  assert.match(streamed.whileBusy[0], /[?&]timeout=0(&|$)/);
+  assert.equal(held(streamed.whileBusy).length, 1);
+  assert.equal(streamed.heldWhileBusy, 1);
+  // Quiet again, it sits: no request and nothing held.
+  assert.deepEqual(streamed.sitsAgain, { requests: [], held: 0 });
+  // And the line for it wakes it either way, with what was said before it.
+  for (const outcome of [polled, streamed]) {
+    assert.match(outcome.stdout, /this one is for the seat/);
+    assert.match(outcome.stdout, /chatter 15/);
+  }
 });
 
 test("asked to sit on the stream of a service that has none, a wait asks exactly as it did before", { timeout: 20000 }, async (t) => {

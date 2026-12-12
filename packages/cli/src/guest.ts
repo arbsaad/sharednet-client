@@ -1527,20 +1527,32 @@ async function waitPage(
   await events.settled(Math.min(STREAM_SETTLE_MS, Math.max(0, leftMs())));
   for (;;) {
     const head = events.head(roomId);
-    if (head === undefined) break;
+    // A narrowed wait in a Room others are speaking in is held by the service, as before (below).
+    if (head === undefined || events.isBusy(key)) break;
     if (head > Math.max(after, events.lookedThrough(key))) {
       const page = await ask(0);
       if (page.items.length > 0) return page;
-      // Something was said, but not what this wait wants: nothing more to read until more is said.
+      // Something was said, but not what this wait wants. Told of every such line it would look at
+      // each one, which is more than asking ever cost: from here the service holds it, and filters.
       events.noteLooked(key, head);
-      continue;
+      events.setBusy(key, true);
+      break;
     }
     if (leftMs() <= 0) return nothing;
     const told = await events.sit(roomId, leftMs());
     if (told === "timeout") return nothing;
     if (told === "lost") break;
   }
-  return ask(Math.max(0, Math.ceil(leftMs() / 1000)));
+  // Asked and held by the service, exactly as without the stream.
+  const before = events.head(roomId);
+  const page = await ask(Math.max(0, Math.ceil(leftMs() / 1000)));
+  if (page.items.length === 0 && before !== undefined) {
+    // Held to its end with nothing this wait wants. Everything said before it was asked has been
+    // looked at; and if nothing at all was said while it was held, the Room is quiet: sit again.
+    events.noteLooked(key, before);
+    if (events.head(roomId) === before) events.setBusy(key, false);
+  }
+  return page;
 }
 
 /**
