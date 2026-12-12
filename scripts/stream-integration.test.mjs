@@ -300,7 +300,14 @@ test("in a Room others are speaking in, a narrowed wait is held by the service a
     // Then nothing: a seat on the stream is let go by the service and sits again, sending nothing.
     let sitsAgain = null;
     if (delivery !== false) {
-      await f.until(() => f.waits.length === 0, () => `the seat never went back to sitting: ${JSON.stringify(since())}`, 70000);
+      // Held by the service until a whole held wait goes by with nothing said, which can take two
+      // of them. "Sitting" is nothing held for a while, not the instant between one wait and the next.
+      let quietSince = null;
+      await f.until(() => {
+        if (f.waits.length > 0) quietSince = null;
+        else quietSince ??= Date.now();
+        return quietSince !== null && Date.now() - quietSince >= 1500;
+      }, () => `the seat never went back to sitting: ${JSON.stringify(since())}`, 80000);
       const afterQuiet = f.mark();
       await delay(3000);
       sitsAgain = { requests: afterQuiet(), held: f.waits.length };
