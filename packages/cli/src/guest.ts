@@ -1228,6 +1228,44 @@ async function boardMessages(client: ApiClient, state: ProjectRoomState, token: 
   }
 }
 
+/**
+ * The Room's task acts, oldest first: what the board is replayed from.
+ *
+ * The service keeps a Room's board (`GET /rooms/{id}/board`, SharedNet decision 2026-12-14): every
+ * line that is a task act, in the order it was committed, each exactly as `messages` gives it.
+ * That is one request where reading the Room through is a request for every hundred lines, twice
+ * or three times a command. Every line a replay uses is a task act, so the tasks, the latest
+ * foreign act and the check that a posted act was committed come out the same either way.
+ *
+ * Whatever goes wrong with that read (a service without the route, an answer that is not what it
+ * should be, a failure of any kind) the Room is read through as before, so the worst this can do
+ * is what happened without it. A service found to have no board is not asked again by this command.
+ */
+async function taskActs(client: ApiClient, state: ProjectRoomState, token: string, service: { board: boolean }): Promise<BoardMessage[]> {
+  if (service.board) {
+    try {
+      const acts: BoardMessage[] = [];
+      for (let after = 0; ; ) {
+        const page = await client.request<{ acts?: BoardMessage[]; has_more?: boolean }>("GET", `/rooms/${encodeURIComponent(state.room_id)}/board${after > 0 ? `?after=${after}` : ""}`, token);
+        if (!Array.isArray(page?.acts) || typeof page.has_more !== "boolean") throw localError("task_state_incomplete", "Board history is incomplete.");
+        let previous = after;
+        for (const message of page.acts) {
+          if (!Number.isSafeInteger(message.sequence) || message.sequence <= previous || typeof message.content !== "string") throw localError("task_state_incomplete", "Board history is malformed or out of order.");
+          previous = message.sequence;
+        }
+        acts.push(...page.acts);
+        if (!page.has_more) return acts;
+        if (previous <= after) throw localError("task_state_incomplete", "Board pagination did not advance.");
+        after = previous;
+      }
+    } catch (error) {
+      // No such route on this service: do not ask it again. Anything else is tried afresh next time.
+      if (error instanceof CliError && error.code === "route_not_found") service.board = false;
+    }
+  }
+  return boardMessages(client, state, token);
+}
+
 async function beforeSay(client: ApiClient, state: ProjectRoomState, credential: StoredRoomCredential, dependencies: GuestDependencies): Promise<void> {
   if (dependencies.env.SHAREDNET_MENTION_GATE !== "1") return;
   const paths = controlPaths(dependencies.env, state);
@@ -1268,7 +1306,9 @@ async function task(args: string[], dependencies: GuestDependencies): Promise<un
   const paths = controlPaths(dependencies.env, state);
   return withControlLock(paths, "task", async () => {
     let history: BoardMessage[] = [];
-    const list = async () => { history = await boardMessages(client, state, credential.member_token); return history; };
+    // The service's board when it has one (one request for every task act), the whole Room read through when it has not.
+    const service = { board: true };
+    const list = async () => { history = await taskActs(client, state, credential.member_token, service); return history; };
     const post = async (content: string) => {
       const result = await client.request<{ message: BoardMessage }>("POST", `/rooms/${encodeURIComponent(state.room_id)}/messages`, credential.member_token, { content }, { "idempotency-key": randomUUID() });
       if (!result.message?.sequence) throw localError("task_state_incomplete", "The task post has no committed sequence.");

@@ -694,6 +694,7 @@
     "tests/skill-commands.test.ts",
     "docs/verification.md",
     "scripts/wait-integration.test.mjs",
+    "scripts/task-board-integration.test.mjs",
     "packages/cli/src/board-controls.ts",
     "packages/cli/src/control-lock.ts",
     "packages/cli/src/board-controls.test.ts",

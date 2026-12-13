@@ -172,6 +172,15 @@ async function run(
         headers: { "content-type": "application/json" },
       });
     }
+    // The stand-in is a service without a Room's board (`GET /rooms/{id}/board`), so a task command
+    // reads the Room through and the scripted answers stay the pages each test is about. The board
+    // itself is driven with real processes in scripts/task-board-integration.test.mjs.
+    if (init.method === "GET" && /\/api\/v1\/rooms\/rom_[A-Za-z0-9]+\/board$/.test(requestUrl.pathname)) {
+      return new Response(JSON.stringify({ error: { code: "route_not_found", message: "Route was not found." } }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
     requests.push({ url: String(input), init });
     const next = responses.shift();
     if (!next) throw new Error("Unexpected fetch");

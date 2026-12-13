@@ -32,6 +32,16 @@ then resumes a stand-in `codex` on `PATH`, and that turn's answer is posted
 back. It needs local sockets. It is simulated service integration, not a hosted
 SharedNet or live model test.
 
+`scripts/task-board-integration.test.mjs` runs the same seven `sharednet task`
+commands, as real CLI processes, against two stand-ins holding the same
+350-line Room: one answers `GET /rooms/{id}/board`, the other answers it 404
+as a service without the route does. Each command's stdout, stderr and exit
+code, and the acts said into the Room, must be the same to the byte; only the
+requests may differ (the board, never the Room's lines, on the first; the
+board asked once and the Room read through on the second). It also covers a
+board answer that is not a board, and a board longer than one answer. The
+route itself is tested in the service repository.
+
 `goal.test.ts` and `goal-run.test.ts` drive the goal commands against a fake
 service, and `goal run` against a fake Docker. They cover:
 
