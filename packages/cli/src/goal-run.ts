@@ -130,6 +130,9 @@ export function dockerRunner(baseEnv: Record<string, string | undefined>): Docke
         if (options.onLine && partial) options.onLine(partial);
         resolveRun({ code: code ?? 1, stdout, stderr });
       });
+      // A docker that ends without reading its input (a container gone, a bad flag) breaks the pipe; unheard, that ended
+      // the whole run. Its exit code says what happened.
+      child.stdin.on("error", () => undefined);
       child.stdin.end(options.input ?? "");
     });
 }

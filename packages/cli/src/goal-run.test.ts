@@ -135,7 +135,8 @@ describe("a turn", () => {
     try {
       await writeFile(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
       const docker = dockerRunner({ PATH: `${bin}:/usr/bin:/bin` });
-      expect(await docker(["exec", "codex-1", "codex", "exec", "-"], { input: "the prompt" })).toMatchObject({ code: 0 });
+      // A docker that ends without reading what it is sent (here 4 MB, more than a pipe holds) is its exit code, not a broken pipe.
+      expect(await docker(["exec", "codex-1", "codex", "exec", "-"], { input: "x".repeat(4 * 1024 * 1024) })).toMatchObject({ code: 0 });
       const result = await docker(["exec", "codex-1", "codex", "exec", "x".repeat(4 * 1024 * 1024)]);
       expect(result).toMatchObject({ code: 127, stdout: "" });
       expect(result.stderr).toMatch(/^docker could not be started: spawn E2BIG/);
