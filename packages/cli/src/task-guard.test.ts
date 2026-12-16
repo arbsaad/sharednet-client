@@ -33,6 +33,24 @@ it("allows standalone sharednet commands with literal quoted punctuation", async
     expect(run(command).status, command).toBe(0);
   }
 });
+it("allows a say whose message is a heredoc with a quoted tag, and nothing after the tag", async () => {
+  const { run } = await fixture();
+  const text = "Raised $3,762 from `ops`; don't \"round\" it.\n$(touch bad) && rm -rf x";
+  for (const command of [`sharednet say - --json <<'EOF'\n${text}\nEOF`, `sharednet say - --as i_KlMnOpQrSt <<'EOF'\n${text}\nEOF\n`]) {
+    expect(run(command).status, command).toBe(0);
+  }
+  for (const command of [
+    `sharednet say - <<EOF\n${text}\nEOF`, // an unquoted tag expands $ and backticks
+    "sharednet say - <<'EOF'\nhi\nEOF\ntouch bad", // a command after the tag
+    "sharednet say - <<'EOF'\nhi\nEOF\ntouch bad\nEOF", // the first EOF ends the message
+    "sharednet say - <<'EOF'\nhi", // never ended
+    "sharednet say $(touch bad) <<'EOF'\nhi\nEOF", // the command line is checked as before
+    "touch bad <<'EOF'\nhi\nEOF",
+    "sharednet say - <<'EOF' > bad\nhi\nEOF", // more after the tag on its line
+  ]) {
+    expect(run(command).status, command).toBe(2);
+  }
+});
 it("refuses shell work smuggled through a sharednet prefix", async () => {
   const { run } = await fixture();
   for (const command of ['sharednet task list; touch bad', 'sharednet task list && touch bad', 'sharednet say "$(touch bad)"', 'sharednet read > bad', 'sharednet read\ntouch bad', 'sharednetx task claim a']) {

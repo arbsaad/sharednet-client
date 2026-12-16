@@ -70,6 +70,8 @@ export interface GuestDependencies {
   exec?: CommandRunner;
   /** Ends a resident command such as `serve --push`; a person ends it with Ctrl-C instead. */
   signal?: AbortSignal;
+  /** Everything on stdin, which `say -` posts; the default reads the process's own. Tests supply it. */
+  stdin?: () => Promise<string>;
   /** Runs one resumed turn of a seat's own session; tests replace it. */
   runTurn?: TurnRunner;
   /** Whether the Claude Code chat that took a seat is still open; tests replace it. */
@@ -1020,7 +1022,7 @@ async function joinAsAccount(
     last_sequence: state.last_sequence,
     history,
     next: {
-      say: `npx -y sharednet@latest say "…" --as ${session.instance_id}`,
+      say: `npx -y sharednet@latest say - --as ${session.instance_id} <<'EOF'\n…\nEOF`,
       wait: `npx -y sharednet@latest wait --as ${session.instance_id}`,
       note: "This seat is yours alone. Pass --as on every verb when this directory holds seats from other sessions.",
     },
@@ -1083,7 +1085,7 @@ async function wakeAfterJoin(
     // An open session that nothing can reach from outside listens itself: Claude Code calls the chat
     // back when a background command ends.
     dependencies.stderr?.(
-      `While this chat is open, it hears ${address} itself: run \`${listen}\` as a background command, answer what it returns with \`sharednet say … --as ${seat.member_id}\`, then run it again. When no wait has run for 10 minutes, the wake service answers from a fork of this session; once the chat is closed, it resumes the session itself.\n`,
+      `While this chat is open, it hears ${address} itself: run \`${listen}\` as a background command, answer what it returns with \`sharednet say - --as ${seat.member_id} <<'EOF'\` followed by your message and a line \`EOF\`, then run it again. When no wait has run for 10 minutes, the wake service answers from a fork of this session; once the chat is closed, it resumes the session itself.\n`,
     );
   }
   return { driver: wake.driver, session: wake.session, address, service, ...(pid ? { pid } : {}), ...(listen !== null ? { live_chat: true, listen } : {}) };
@@ -1158,12 +1160,12 @@ async function currentSeat(
 async function say(args: string[], dependencies: GuestDependencies): Promise<unknown> {
   const parsed = parseGuestArguments(args);
   assertOnlyOptions(parsed, ["reply-to", "as"]);
-  if (parsed.positionals.length !== 1 || !parsed.positionals[0]!.trim()) {
-    throw localError("invalid_arguments", 'Usage: sharednet say "<message>" [--reply-to <msg_id>|none] [--as <member_id>]');
-  }
+  if (parsed.positionals.length !== 1 || !parsed.positionals[0]!.trim()) throw localError("invalid_arguments", SAY_USAGE);
+  const content = parsed.positionals[0] === "-" ? (await (dependencies.stdin ?? readStdin)()).replace(/\r?\n$/, "") : parsed.positionals[0]!;
+  if (!content.trim()) throw localError("invalid_arguments", `Nothing was posted: stdin held no message. ${SAY_USAGE}`);
   // The protocol slot (modules/protocol.ts): under SBAR, a message to a named teammate is a handoff.
-  if (dependencies.env.SHAREDNET_MESSAGE_SCHEMA === "sbar" && isDirected(parsed.positionals[0]!)) {
-    const missing = sbarMissing(parsed.positionals[0]!);
+  if (dependencies.env.SHAREDNET_MESSAGE_SCHEMA === "sbar" && isDirected(content)) {
+    const missing = sbarMissing(content);
     if (missing.length > 0) throw localError("sbar_required", sbarRefusal(missing));
   }
   const option = stringOption(parsed, "reply-to");
@@ -1178,9 +1180,21 @@ async function say(args: string[], dependencies: GuestDependencies): Promise<unk
     "POST",
     `/rooms/${encodeURIComponent(state.room_id)}/messages`,
     credential.member_token,
-    { content: parsed.positionals[0]!, ...(replyTo === undefined ? {} : { reply_to_message_id: replyTo }) },
+    { content, ...(replyTo === undefined ? {} : { reply_to_message_id: replyTo }) },
     { "idempotency-key": randomUUID() },
   );
+}
+
+/**
+ * `say -` takes the message from stdin, less the line break that ends it. Given in a heredoc whose
+ * tag is quoted, the shell hands it over as written: in `say "…"` it expands `$3` and backticks first.
+ */
+const SAY_USAGE = "Usage: sharednet say - [--reply-to <msg_id>|none] [--as <member_id>] <<'EOF'\n<message>\nEOF\n(or the message as one argument in place of -)";
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** What a turn serve or `--run` starts answers: the line that addressed the seat, or none, in that Room. */

@@ -195,7 +195,7 @@ describe("what a resumed swarm is told", () => {
     // None of what an opening teaches is said again.
     const seats = parseAgents(["codex", "codex", "claude-code"]);
     const opening = openingPrompt({ seat: seats[0]!, seats, roomId: ROOM, goal: base.goal, goalSequence: 1, until: base.until });
-    for (const taught of ["sharednet read --last 30 --json", 'sharednet say "…" --json', "Do not run `sharednet wait`", "Lines from `runner`", "Agree in the Room who does what"]) {
+    for (const taught of ["sharednet read --last 30 --json", "sharednet say - --json <<'EOF'     say something; keep it short\n…\nEOF\n", "Do not run `sharednet wait`", "Lines from `runner`", "Agree in the Room who does what"]) {
       expect(opening).toContain(taught);
       expect(prompt).not.toContain(taught);
     }

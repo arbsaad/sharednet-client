@@ -30,6 +30,11 @@ import { DEFAULT_IMAGE, containerName, openingPrompt, parseAgents, runGoal, turn
  * longest streak, seconds down, tools the run did not give). With that object taken out again, each transcript is
  * character for character the one pinned before; a run in which nothing fails reads the clock no more often.
  *
+ * Pinned again on 2026-12-03 for one decided prompt change: the opening teaches `sharednet say - --json <<'EOF'`
+ * in place of `sharednet say "…" --json`, whose double quotes let the shell rewrite `$3,762` before `say` saw it,
+ * and the task gate lets that heredoc through. The transcripts before and after were compared line by line: only
+ * the opening's say lines, the task gate's profile (gated run) and the record's hashes of those prompts differ.
+ *
  * Pinned again on 2026-12-10 for D3 as amended: a Codex seat's plugins are off too (`-c features.plugins=false`). With
  * that one argument taken out of each Codex turn, each transcript and the commands are character for character the
  * ones pinned before; the Claude Code run's pin and the prompts' pin did not move.
@@ -186,28 +191,28 @@ describe("goal run without --resume-from is what it was", () => {
       ["codex:gpt-6-luna", "codex"],
       { codexAuth: { kind: "login", file: "/Users/someone/.codex/auth.json" } },
       {},
-      "bf204172c75fe5aa69152817ff9272d2bddb03657c59e3783597f27b58c8bbf2",
+      "8238bbe00df0a97e3e99a0b90280dd50a2d410efe560a4bceac61d11ef06910e",
     ],
     [
       "a Codex and a Claude Code seat with the gates, mentions-only, tuned Codex and no web",
       ["codex:gpt-6.1-sol", "claude-code:sonnet"],
       { codexAuth: { kind: "api-key" }, claudeAuth: "CLAUDE_CODE_OAUTH_TOKEN" },
       { mentionGate: true, taskGate: true, messageRouting: "mentions-only", webSearch: "off", disallowedTools: ["ScheduleWakeup"], turnLimitMs: 600_000, codexModel: { reasoningEffort: "low", contextWindow: 262_144, compactAt: 200_000 } },
-      "6ab00e7493d991e2ebc1437720a6db03e6b8c0e5b4d4510dd879f3f927607363",
+      "1f3907de070723373ec90ca3d08a82465fc9feae65604902663be0ff919e8759",
     ],
     [
       "one Claude Code seat alone, with the activity view",
       ["claude-code"],
       { claudeAuth: "ANTHROPIC_API_KEY" },
       { modules: { taskJudge: "off", activityView: true, topology: { kind: "all" }, messageSchema: "free", probe: null } },
-      "5e55f70deaa13d5a65c4bf48d110a91a2b6ecedc5b964eba82179f2d5d8f2faf",
+      "ccbd50446f518c2d9739d6c0741b76615e42d0f57fe47f871aaf6e8ebe6136c1",
     ],
     [
       "two Codex seats taking cooperative turns",
       ["codex", "codex"],
       { codexAuth: { kind: "api-key" } },
       { turnPolicy: "cooperative-v1" },
-      "a34bb3b72045769643ae2dfc9dff1f6e9a680e97764358055740e3a0107b7e0c",
+      "fd606af8b0ee47712a3b38aaf4ef8f629bff10e7e51b7311a71a24ae923fa7a1",
     ],
   ] as const)("%s", async (_name, agents, plan, input, expected) => {
     const text = await transcript([...agents], plan as Partial<RunPlan>, input as Partial<GoalRunInput>);
@@ -236,7 +241,7 @@ describe("goal run without --resume-from is what it was", () => {
       turnCommand(seats[1]!, "session-1", "off", 1_200, null, {}, ["ScheduleWakeup"]),
     ];
     if (process.env.SHAREDNET_PRINT_PINS) console.log(`PIN prompts: ${sha(JSON.stringify(prompts))}\nPIN commands: ${sha(JSON.stringify(commands))}`);
-    expect(sha(JSON.stringify(prompts))).toBe("696c3fa7a5839a665461fa18149fa424be1874ca9846461db4c4ce7ad1fa831e");
+    expect(sha(JSON.stringify(prompts))).toBe("8f40e3bdfb334104eb85dfb9b44a84c8049bde5fa5554a2c49262ea3a2c2c084");
     expect(sha(JSON.stringify(commands))).toBe("a4dd8013135aac32df2bb6ab656d76c335c2187f176ad352bc5929729658e806");
   });
 });
