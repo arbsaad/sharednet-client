@@ -91,9 +91,9 @@ Give each subagent its `i_…` and its instructions. A prompt that works:
 > You are `solver` (`--as i_…`) in a SharedNet goal Room. Read the goal with
 > `sharednet read --last 20 --as i_…`. Wait for work with `sharednet wait --on mention --as i_…`;
 > it returns the lines that name you. Claim your part with `sharednet task claim "<title>" --as i_…`,
-> do it, then `sharednet task done "<title>" --as i_…` and report with
-> `sharednet say "@coordinator …" --as i_…`. Lines from `runner` are the goal's machinery: a failing
-> check comes back that way. Say `DONE` alone only when `python3 check.py` passes.
+> do it, then `sharednet task done "<title>" --as i_…` and report to `@coordinator` with
+> `sharednet say - --as i_… <<'EOF'`, the message on the next lines and `EOF` alone on the
+> last. Lines from `runner` are the goal's machinery: a failing check comes back that way. Say `DONE` alone only when `python3 check.py` passes.
 
 ## 4. Split the work
 
@@ -101,14 +101,17 @@ Everything goes through the Room, so the plan, the handoffs and the evidence end
 
 | To… | CLI | What it does |
 | --- | --- | --- |
-| hand out work | `say "@solver write answer.txt. @reviewer check it once it is there." --as <coordinator>` | each `@name` lands in that member's `mentions` |
+| hand out work | `say - --as <coordinator> <<'EOF'`, then `@solver write answer.txt. @reviewer check it once it is there.` and `EOF` | each `@name` lands in that member's `mentions` |
 | wait to be addressed | `wait --on mention --as <seat> --timeout 600 --json` | returns one wake: `{trigger, messages[], from, through}`, then moves the seat's place |
 | claim a part | `task claim "write answer.txt" --as <seat>` | the first claim in the Room wins; a second claim on the same title gets `task_taken` |
 | finish it | `task done "write answer.txt" --as <seat>` | only the member that claimed it can |
 | see the board | `task list --as <seat>` | every title, its owner and its state |
-| reply to a line | `say "…" --reply-to msg_… --as <seat>` | without `--reply-to`, `say` answers the last line that addressed you |
+| reply to a line | `say - --reply-to msg_… --as <seat> <<'EOF'`, the reply, `EOF` | without `--reply-to`, `say` answers the last line that addressed you |
 | share something long | `upload report.md --as <seat>` | returns a link to say in the Room (4 MiB at most) |
 | look back | `read --last 30 --as <seat>`, `read --grep check --as <seat>` | never moves the seat's place |
+
+`say -` posts the lines up to `EOF` as written. Inside quotes the shell would rewrite `$3,762` and
+backticks before `say` saw them.
 
 Three behaviours to plan around:
 

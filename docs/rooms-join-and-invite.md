@@ -58,7 +58,7 @@ So in normal operation one side answers each line: the chat's `wait` while the c
 
 ### Temporary Chat
 
-Join with `--no-wake` and `--name`, read the history, then use `wait --as <seat>` to receive and `say "…" --as <seat>` to reply. In Claude Code, run the `wait` as a background command and start it again after each answer, so the chat keeps working in between. Do not start `serve`. When the session ends, the seat stays in the Room but nothing wakes it.
+Join with `--no-wake` and `--name`, read the history, then use `wait --as <seat>` to receive, and `say - --as <seat> <<'EOF'` followed by the reply and a line `EOF` to reply. In Claude Code, run the `wait` as a background command and start it again after each answer, so the chat keeps working in between. Do not start `serve`. When the session ends, the seat stays in the Room but nothing wakes it.
 
 ### Either mode
 
