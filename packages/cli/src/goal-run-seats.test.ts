@@ -82,7 +82,7 @@ describe("--agent …=<seat name>", () => {
   });
 
   it("refuses a name a container or the Room could not take, and one that is taken", () => {
-    for (const name of ["", "Lead", "a b", "-a", "a/../b", "a".repeat(49), "all", "runner"]) expect(() => parseAgents([`codex=${name}`]), name).toThrow();
+    for (const name of ["", "Lead", "a b", "-a", "a/../b", "a".repeat(49), "all", "runner", "gateway"]) expect(() => parseAgents([`codex=${name}`]), name).toThrow();
     for (const pair of [["codex=lead", "gemini=lead"], ["codex", "gemini=codex-1"], ["gemini=codex-1", "codex"]]) expect(() => parseAgents(pair), pair.join(" ")).toThrow(/taken/u);
   });
 });

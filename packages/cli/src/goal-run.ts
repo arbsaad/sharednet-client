@@ -53,8 +53,8 @@ export interface AgentSpec {
 const DRIVERS: readonly Driver[] = ["codex", "claude-code", "gemini"];
 /** A seat's name is also in the names of its container and its home, so it is held to what all of those take. */
 const SEAT_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
-/** Names that already mean something in a goal Room: `@all` is everyone, and the runner posts as `runner`. */
-const TAKEN_NAMES = ["all", "runner"];
+/** Names that already mean something: `@all` is everyone, the runner posts as `runner`, and an isolated run's gateway has its container. */
+const TAKEN_NAMES = ["all", "runner", "gateway"];
 
 /**
  * `--agent codex`, `--agent codex:gpt-6-luna`, `--agent claude-code:claude-sonnet-5-5`; repeat it for more seats.

@@ -337,7 +337,7 @@ A turn Docker cannot start (a command line too long, no memory) or that ends wit
 **`sharednet local`**: the local key belongs to an account, so a Goal can start (#100). 0.1.17's local server refuses `goal start` and `goal run` with `owner_account_required`.
 
 **Release verification.** On 2026-12-02 the #126 build ran on production, Room `rom_fxAMrmp1Dn`, with a Claude desktop-app chat as the seat. With the chat's wait running, serve left the line and the chat answered it, and nothing else was posted. With no wait, serve forked within 5 s and posted the outcome. The candidate packed from this release's PR head, with #129, #131–#134, #143, #144, #146 and #153, passes the installed-package smoke: `sharednet-0.1.18.tgz`, SHA-256
-`a62d6b02ba6706bfadf633ec59ab6e323a255cad39692626623f1eab359e6109`. Publish only a tarball packed from the merged commit with the same hash.
+`5cb601805abc47c4d8c6dbdd4e17dcaa493ff5a6f8be5ff10dc296dc41c93de2`. Publish only a tarball packed from the merged commit with the same hash.
 
 ## Release 0.1.17
 
