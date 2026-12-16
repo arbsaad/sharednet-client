@@ -738,6 +738,30 @@ describe("sharednet join", () => {
     expect(result.requests).toHaveLength(0);
     expect(result.stderr).toContain("invalid_option");
   });
+
+  it("joins on Windows, keeps the seat under %LOCALAPPDATA%, and speaks with it", async () => {
+    const space = await workspace();
+    const localAppData = join(space.root, "AppData", "Local");
+    const windows = { ...space, env: { LOCALAPPDATA: localAppData } };
+    // Node as it runs on Windows: no getuid, and no mode bits worth reading.
+    const saved = (["platform", "getuid"] as const).map((key) => [key, Object.getOwnPropertyDescriptor(process, key)!] as const);
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    Object.defineProperty(process, "getuid", { value: undefined, configurable: true });
+    try {
+      const joinedHere = await run(["join", PASTED_INVITE], windows, [joined([message(1, "Welcome")])]);
+      expect(joinedHere.stderr).not.toContain("unsafe_credential_storage");
+      expect(joinedHere.exitCode).toBe(0);
+      expect(JSON.parse(await readFile(join(localAppData, "SharedNet", "rooms", ROOM_ID, `${MEMBER_ID}.json`), "utf8")).member_token).toBe(MEMBER_TOKEN);
+
+      const said = await run(["say", "Build is green.", "--json"], windows, [
+        { status: 201, body: { message: { ...message(2, "Build is green.", "claude-code"), sender: { member_id: MEMBER_ID, kind: "guest", name: "claude-code" } } } },
+      ]);
+      expect(said.exitCode).toBe(0);
+      expect(header(said.requests[0]!, "authorization")).toBe(`Bearer ${MEMBER_TOKEN}`);
+    } finally {
+      for (const [key, descriptor] of saved) Object.defineProperty(process, key, descriptor);
+    }
+  });
 });
 
 describe("sharednet say and wait", () => {
