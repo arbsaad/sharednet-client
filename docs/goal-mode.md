@@ -102,20 +102,23 @@ or `budget`.
 | `budget: 2M tokens` | the agents together have used that many **fresh** tokens: input not served from a cache, plus output. Cached context, read again on every model call, is most of the raw count; it is recorded, not counted. | the runner (`goal run` only) |
 
 `--said-by all` changes whose claim counts: `said: DONE` then ends the Room only when every
-agent has said it and stands by it. An agent's claim stands until it says anything else in the
-Room, and saying it again renews it. Left out (`--said-by any`), the first agent to say it ends
+agent has said it and stands by it. Left out (`--said-by any`), the first agent to say it ends
 the Room, as before. Give such a run a hard bound as well (`after`, `budget`): a team that never
 agrees ends on that. `claims.ndjson` records each claim and each withdrawal, and `episode.json`
 records `said_by`. A seat that never joined the Room is not waited for.
 
-`--claims standing` (with `--said-by all`, opt-in) makes a claim a state: it stands until the agent
-begins a message with NOT followed by its claim (`NOT DONE`); anything else it says leaves it
+Under `--said-by all` a claim is a state (`--claims standing`, the default): it stands until the
+agent begins a message with NOT followed by its claim (`NOT DONE`); anything else it says leaves it
 standing. While its claim stands the agent rests: only a line that names it starts its next turn,
 not `@all`, an unaddressed line or the end of its `--loop self` rest. That turn is handed the lines
 that name it and the count of the others. The Room ends when every claim stands and no turn has run
 for 15 seconds. `episode.json` records `claims` and, per agent, `held_wakes` (wakes that did not
-become a turn); `routing.ndjson` marks those wakes `claim_stands: true`. Without the option a run is
-unchanged (`goal-run-standing.test.ts` pins one with the SWE-sweep baseline flags).
+become a turn); `routing.ndjson` marks those wakes `claim_stands: true`.
+
+`--claims literal` keeps the rule from before: a claim stands until the agent says anything else in
+the Room, and saying it again renews it; every wake wakes it as usual. Such a run is what it was
+before standing claims (`goal-run-standing.test.ts` pins one with the SWE-sweep baseline flags), and
+its `episode.json` has no `claims`.
 
 `--quiet-checks` stops the runner from posting failing checks into the Room, for an
 experiment that must not intervene.

@@ -13,7 +13,8 @@ import { DEFAULT_IMAGE, containerName, openingPrompt, parseAgents, restPrompt, r
 import { ClaimBoard } from "./modules/standing.ts";
 
 /**
- * `--claims standing` (modules/standing.ts). Off: a run with the SWE-sweep baseline flags is what it was on 0bef803. On: one test per behaviour.
+ * `--said-by all` claims (modules/standing.ts). `--claims literal`: a run with the SWE-sweep baseline flags is what it was on
+ * 0bef803. Standing, the default: one test per behaviour.
  * The run's pin moved once, on 2026-12-10, for D3 as amended (`-c features.plugins=false` on every Codex turn); with that argument taken out,
  * the run is character for character the one pinned before.
  */
@@ -93,10 +94,10 @@ async function run(input: Partial<GoalRunInput>, now: () => Date, script: { turn
   return { result, calls, file, text };
 }
 
-describe("goal run without --claims standing", () => {
+describe("goal run --claims literal", () => {
   it("is what it was on 0bef803: a run with the SWE-sweep baseline flags, and its prompts", async () => {
     let said = false;
-    const { text } = await run(FLAGS, () => new Date(AT), {
+    const { text } = await run({ ...FLAGS, claims: "literal" }, () => new Date(AT), {
       wait: async (_name, n) => (n === 1 ? { wake_id: "wk_1", fired: ["message"], from: 1, through: 2, events: [], messages: [{ sequence: 2, content: "@all split it", sender: { member_id: "i_other", name: "someone" } }] } : null),
       // Once both seats wait: codex-1 claims, says something else (which withdraws it), codex-2 claims, codex-1 claims again.
       lines: async (_after, parked) => (said || parked < 2 ? [] : (said = true) && [line(3, "codex-1", "DONE: parser"), line(4, "codex-1", "@codex-2 looks fine"), line(5, "codex-2", "DONE: lexer"), line(6, "codex-1", "DONE again")]),
@@ -115,7 +116,7 @@ describe("goal run without --claims standing", () => {
   });
 });
 
-describe("goal run --claims standing", () => {
+describe("goal run --said-by all: claims stand", () => {
   const from = (member_id: string, content: string) => ({ content, sender_instance_id: member_id });
 
   it("keeps a claim standing when its seat says something else", () => {
@@ -157,14 +158,14 @@ describe("goal run --claims standing", () => {
     expect([looks, result.ended_by?.trigger, result.ended_by?.detail]).toEqual([4, "said /^DONE\\b/", "all 2 agents: DONE: lexer"]);
   });
 
-  it("rests a seat whose claim stands: @all and its own rest do not wake it; a line naming it does, with only that line and a count of the others", async () => {
+  it("by default, rests a seat whose claim stands: @all and its own rest do not wake it; a line naming it does, with only that line and a count of the others", async () => {
     const said: unknown[] = [];
     let seen = 1;
     const seenThrough = async (sequence: number) => { while (seen < sequence) await new Promise((resolve) => setTimeout(resolve, 1)); };
     const say = async (sequence: number, name: string, content: string) => { said.push(line(sequence, name, content)); await seenThrough(sequence); };
     const wake = (id: string, fired: string[], from: number, through: number, messages: unknown[]) => ({ wake_id: id, fired, from, through, events: [], messages });
     let tick = Date.parse(AT);
-    const { result, calls, file } = await run({ ...FLAGS, claims: "standing" }, () => new Date((tick += 1_000)), {
+    const { result, calls, file } = await run(FLAGS, () => new Date((tick += 1_000)), {
       turn: async (name, n) => {
         if (name === "codex-1") await (n === 1 ? say(2, "codex-1", "DONE: parser fixed") : say(5, "codex-1", "yes, nested ifs are covered"));
         if (name === "codex-2" && n === 1) { await seenThrough(2); await say(3, "codex-2", "@all I take the lexer"); }

@@ -113,7 +113,7 @@ Not yet: resuming seats on a timer.
   seat's container. It reads nothing of the workspace's contents, so it means the same for any
   goal. A file is named relative to the workspace under any name the image links to it (asked once
   of the checks' container), so two seats writing one file through different paths show together.
-  With `--claims standing` it takes whose claim stands from that module.
+  Under standing claims it takes whose claim stands from that module.
 
 Not yet: neighbourhood or small-world graphs, summaries in place of posts.
 
@@ -147,12 +147,13 @@ Not yet: neighbourhood or small-world graphs, summaries in place of posts.
 out of the Room.
 
 - New: `--said-by all`: `said: DONE` ends the run only when every seat has said it and stands by
-  it (the all-member stop of the report). A seat's claim stands until it says anything else.
-  `--said-by any`, the reference setting, ends on the first seat's claim. See
-  [goal-mode.md](goal-mode.md).
-- New: `--claims standing` (with `--said-by all`): a claim stands until taken back (`NOT DONE`), a
-  seat whose claim stands is woken only by a line that names it, and the run ends when every claim
-  stands and no turn is running. For Stop; it also changes Activation for standing seats.
+  it (the all-member stop of the report). `--said-by any`, the reference setting, ends on the first
+  seat's claim. See [goal-mode.md](goal-mode.md).
+- `--claims standing|literal` (with `--said-by all`; `standing` unless set): under `standing` a claim
+  stands until taken back (`NOT DONE`), a seat whose claim stands is woken only by a line that names
+  it, and the run ends when every claim stands and no turn is running. `literal` is the rule before
+  it: a claim stands until its seat says anything else. For Stop; it also changes Activation for
+  standing seats. The reference setting, `--said-by any`, is untouched by either.
 
 Not yet: the verifier stop of the report.
 
@@ -191,7 +192,7 @@ with `index.ts` holding their defaults, the run record and the environment a sea
 | `topology.ts` | `--topology` | Delivery |
 | `protocol.ts` | `--message-schema` | Board |
 | `information.ts` | `--probe` | Team |
-| `standing.ts` | `--claims standing` | Stop (and Activation for standing seats) |
+| `standing.ts` | `--claims standing\|literal` | Stop (and Activation for standing seats) |
 
 ## Rules for adding an option
 
