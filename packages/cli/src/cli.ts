@@ -142,12 +142,14 @@ const optionValueNames = new Set([
   "image",
   "web-search",
   "turn-limit",
+  "active-turns",
   "agent-user",
   "model-api",
   "turn-policy",
   "loop",
   "rest",
   "said-by",
+  "seats",
   "claims",
   "message-routing",
   "harness-mode",
@@ -632,6 +634,22 @@ async function goalCommand(
   );
 }
 
+/** The invite every guest seat of a run joins with. */
+async function guestInvite(client: ApiClient, roomId: string, runner: string): Promise<string> {
+  const invite = await client.request<{ token?: string }>("POST", `/rooms/${encodeURIComponent(roomId)}/invites`, runner);
+  if (!invite?.token) throw new CliError("invalid_server_response", "The Agents' invite did not come back.", 5);
+  return invite.token;
+}
+
+/** `--seats own`: an invite for one seat of the run's own account, kept to this Room. */
+async function ownSeatInvite(client: ApiClient, roomId: string, runner: string): Promise<string> {
+  const own = await client.request<{ token?: string; invite?: { room_only?: boolean } }>("POST", `/rooms/${encodeURIComponent(roomId)}/invites`, runner, { for_own_agents: true, room_only: true });
+  if (!own?.token) throw new CliError("invalid_server_response", "A seat's invite did not come back.", 5);
+  // A service that does not know such seats would answer with an invite whose seat has the whole account's reach. That never goes into a container.
+  if (own.invite?.room_only !== true) throw localError("seats_own_unavailable", "This service cannot keep a seat of your account to one Room. Run without --seats own.");
+  return own.token;
+}
+
 /**
  * `goal run <goal file> --agent <driver[:model]>… --until <trigger>…`: the goal Room, the
  * Agents that work on it in a container, and the runner that ends it, in one command.
@@ -657,7 +675,7 @@ export async function sayNextGoal(client: ApiClient, apiKey: string, runnerToken
 }
 
 async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments, dependencies: ResolvedDependencies): Promise<unknown> {
-  assertOnlyOptions(parsed, ["agent", "until", "workspace", "out", "name", "image", "agent-user", "isolate", "model-api", "check-every", "quiet-checks", "web-search", "turn-limit", "turn-policy", "loop", "rest", "said-by", "claims", "type", "mention-gate", "task-gate", "message-routing", "harness-mode", "reasoning-effort", "context-window", "compact-at", "task-judge", "task-board", "roster", "activity-view", "topology", "message-schema", "probe", "probe-every", "disallow-tools", "resume-from", "earlier-rooms", "room"]);
+  assertOnlyOptions(parsed, ["agent", "until", "workspace", "out", "name", "image", "agent-user", "isolate", "model-api", "check-every", "quiet-checks", "web-search", "turn-limit", "active-turns", "turn-policy", "loop", "rest", "said-by", "claims", "seats", "type", "mention-gate", "task-gate", "message-routing", "harness-mode", "reasoning-effort", "context-window", "compact-at", "task-judge", "task-board", "roster", "activity-view", "topology", "message-schema", "probe", "probe-every", "disallow-tools", "resume-from", "earlier-rooms", "room"]);
   const requestedType = roomType(parsed);
   const namedMode = option(parsed, "harness-mode");
   const turnPolicy = option(parsed, "turn-policy") ?? "legacy";
@@ -675,6 +693,10 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
   if (saidBy === "all" && (namedMode !== undefined || requestedType === "compiled")) throw localError("invalid_arguments", "--said-by all is for plain board Rooms: not a frozen --harness-mode or a compiled Room.");
   const claims = parseClaims(option(parsed, "claims"));
   if (claims && saidBy !== "all") throw localError("invalid_arguments", "--claims needs --said-by all.");
+  // Whose the seats are in the Room: guests the run's one invite lets in (as always), or the run's own account's, each kept to this Room.
+  const seatsOf = option(parsed, "seats") ?? "guests";
+  if (seatsOf !== "guests" && seatsOf !== "own") throw localError("invalid_arguments", "--seats is guests or own.");
+  if (seatsOf === "own" && (namedMode !== undefined || requestedType === "compiled")) throw localError("invalid_arguments", "--seats own is for plain board Rooms: not a frozen --harness-mode or a compiled Room.");
   if (namedMode !== undefined && ["mention-gate", "task-gate", "message-routing"].some((name) => parsed.options.has(name))) {
     throw localError("invalid_arguments", "--harness-mode fixes the gate and routing controls; do not combine it with --mention-gate, --task-gate, or --message-routing.");
   }
@@ -720,7 +742,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
   if (parsed.positionals.length !== 1) {
     throw localError(
       "invalid_arguments",
-      "Usage: sharednet goal run <goal file> [--type board|compiled] --agent codex[:model] [--agent claude-code[:model]]... --until <trigger> [--until ...] [--workspace <dir>] [--out <dir>] [--name <name>] [--image <image>] [--agent-user <user>] [--isolate] [--model-api <url>] [--check-every 1m] [--quiet-checks] [--web-search live|off] [--turn-limit <duration>] [--turn-policy legacy|cooperative-v1] [--loop wake|self [--rest 2m]] [--said-by any|all [--claims standing|literal]] [--reasoning-effort none|minimal|low|medium|high|xhigh] [--context-window <tokens>] [--compact-at <tokens>] [--harness-mode research/<mode>@1|runtime/serve-first@1|runtime/serve-all@1 | --mention-gate/--task-gate/--message-routing broadcast|mentions|mentions-only|board] [--task-judge off|lexical] [--task-board off|open] [--roster names|models] [--activity-view[=runner|board]] [--topology all|islands:<K>] [--message-schema free|sbar] [--probe <command> [--probe-every 5m]] [--disallow-tools <Tool,Tool>] [--resume-from <record dir> [--earlier-rooms <file>]] [--room <room id>]",
+      "Usage: sharednet goal run <goal file> [--type board|compiled] --agent codex[:model][=<seat name>] [--agent claude-code|gemini[:model][=<seat name>]]... --until <trigger> [--until ...] [--workspace <dir>] [--out <dir>] [--name <name>] [--image <image>] [--agent-user <user>] [--isolate] [--model-api <url>] [--check-every 1m] [--quiet-checks] [--web-search live|off] [--turn-limit <duration>] [--active-turns <n>] [--turn-policy legacy|cooperative-v1] [--loop wake|self [--rest 2m]] [--said-by any|all [--claims standing|literal]] [--seats guests|own] [--reasoning-effort none|minimal|low|medium|high|xhigh] [--context-window <tokens>] [--compact-at <tokens>] [--harness-mode research/<mode>@1|runtime/serve-first@1|runtime/serve-all@1 | --mention-gate/--task-gate/--message-routing broadcast|mentions|mentions-only|board] [--task-judge off|lexical] [--task-board off|open] [--roster names|models] [--activity-view[=runner|board]] [--topology all|islands:<K>] [--message-schema free|sbar] [--probe <command> [--probe-every 5m]] [--disallow-tools <Tool,Tool>] [--resume-from <record dir> [--earlier-rooms <file>]] [--room <room id>]",
     );
   }
   const agents = parseAgents(parsed.repeated.get("agent") ?? []);
@@ -734,6 +756,8 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
     throw localError("harness_model_required", "A frozen --harness-mode requires every --agent to pin its model, for example --agent codex:<model>.");
   }
   if (harnessMode) assertGoalRunHarnessAgentCount(harnessMode, agents.length);
+  // Its prompts and its record are part of what is frozen, and they name the seats.
+  if (harnessMode && (parsed.repeated.get("agent") ?? []).some((raw) => raw.includes("="))) throw localError("invalid_arguments", "A frozen --harness-mode names its own seats; give --agent without =<seat name>.");
   const cliEntry = dependencies.cliEntry ?? realpathSync(process.argv[1]!);
   let codeProvenance: CodeProvenance | undefined;
   if (harnessMode) {
@@ -755,6 +779,8 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
   if (turnLimitMs !== undefined && turnLimitMs < 60_000) {
     throw localError("invalid_arguments", "--turn-limit is at least 1m.");
   }
+  const activeTurns = parsed.options.has("active-turns") ? Number(option(parsed, "active-turns")) : undefined;
+  if (activeTurns !== undefined && (!Number.isSafeInteger(activeTurns) || activeTurns < 1)) throw localError("invalid_arguments", "--active-turns is how many turns may run at once, 1 or more.");
   const reasoningEffort = option(parsed, "reasoning-effort");
   if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(reasoningEffort)) {
     throw localError("invalid_arguments", `--reasoning-effort is one of ${REASONING_EFFORTS.join(", ")}.`);
@@ -858,8 +884,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
       roomId = sameRoom;
       started = await sayNextGoal(client, apiKey, session.instance_token, sameRoom, content, until.wire);
     }
-    const invite = await client.request<{ token?: string }>("POST", `/rooms/${encodeURIComponent(roomId)}/invites`, session.instance_token);
-    if (!invite?.token) throw new CliError("invalid_server_response", "The Agents' invite did not come back.", 5);
+    const inviteToken = seatsOf === "own" ? () => ownSeatInvite(client, roomId, session.instance_token) : await guestInvite(client, roomId, session.instance_token);
     // A Room that takes its next goal keeps each goal's record apart: the earlier one may be what --resume-from reads.
     const out = requestedOut === undefined ? join(outputRoot, sameRoom === undefined ? roomId : `${roomId}-goal-${(started.message as { sequence?: number } | undefined)?.sequence ?? 1}`) : outputRoot;
     dependencies.stderr(`goal: ${roomId} is open; the record goes to ${out}\n`);
@@ -880,7 +905,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
           plan,
           roomType: type ?? "board",
           roomId,
-          inviteToken: invite.token,
+          inviteToken,
           goal: content,
           goalSequence: (started.message as { sequence?: number } | undefined)?.sequence ?? 1,
           until: until.wire,
@@ -902,6 +927,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
           webSearch,
           ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
           ...(turnLimitMs === undefined ? {} : { turnLimitMs }),
+          ...(activeTurns === undefined ? {} : { activeTurns }),
           codexModel: {
             ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
             ...(contextWindow === undefined ? {} : { contextWindow }),
@@ -994,8 +1020,7 @@ async function goalServeDemoCommand(
     );
     const roomId = created.room?.id;
     if (!roomId) throw new CliError("invalid_server_response", "The Room was created but its id did not come back.", 5);
-    const invite = await client.request<{ token?: string }>("POST", `/rooms/${encodeURIComponent(roomId)}/invites`, session.instance_token);
-    if (!invite?.token) throw new CliError("invalid_server_response", "The Agents' invite did not come back.", 5);
+    const inviteToken = await guestInvite(client, roomId, session.instance_token);
     const out = requestedOut === undefined ? join(outputRoot, roomId) : outputRoot;
     dependencies.stderr(`goal: ${roomId} is empty while three real serve listeners start; the record goes to ${out}\n`);
     return runServeGoalDemo(
@@ -1005,7 +1030,7 @@ async function goalServeDemoCommand(
       {
         plan,
         roomId,
-        inviteToken: invite.token,
+        inviteToken,
         goal: content,
         until: until.wire,
         baseUrl,

@@ -107,7 +107,7 @@ describe("--agent", () => {
       { name: "codex-2", driver: "codex", model: null },
       { name: "claude-code-1", driver: "claude-code", model: "claude-sonnet-5-5" },
     ]);
-    for (const raws of [[], ["gemini"], ["codex:bad model"]]) {
+    for (const raws of [[], ["unknown"], ["codex:bad model"]]) {
       expect(() => parseAgents(raws), raws.join(" ")).toThrow();
     }
   });

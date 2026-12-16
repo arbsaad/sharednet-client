@@ -52,6 +52,12 @@ the home put back before the sign-in, the first turn resuming the saved session 
 message, the usage baseline against Codex 0.162.1's own recorded lines, and the fresh start
 when a harness refuses a session (Claude Code 2.1.300's recorded answer).
 
+`goal-run-seats.test.ts` runs whole Goals of Gemini seats against a fake Docker: seat names, `--seats own`,
+`--active-turns` (40 seats, four at a time), a 200 KB prompt on stdin, and an opening turn the provider
+refused. `gemini.test.ts` covers the Gemini CLI's own lines, settings and session files. The real
+`@google/gemini-cli@0.70.0` was run with a made-up key on 2026-12-16: it takes a 240 KB prompt on stdin, and it
+keeps no session of a turn that was refused ("No previous sessions found for this project").
+
 They do not start a container or a model. Real runs are recorded in the
 service's pull requests:
 
