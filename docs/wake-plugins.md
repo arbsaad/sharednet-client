@@ -307,7 +307,7 @@ Do not rejoin and create a second seat to update that binding.
 
 ## Release 0.1.18
 
-Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #90, #94, #98, #100, #102, #104, #106–#109, #117–#126, #129, #131–#134, #143, #144, #146.
+Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #90, #94, #98, #100, #102, #104, #106–#109, #117–#126, #129, #131–#134, #143, #144, #146, #153.
 
 **An open Claude Code chat that is not listening is answered from a fork (#126).** Before, serve left every line for a Claude Code seat to its chat while the chat's process lived. The Claude desktop app keeps every loaded session's process, idle or not, so a seat joined from it whose chat ran no background `wait` was never answered, and nothing was posted. Now a `wait` that runs no command marks the seat (`<rooms>/<room>/<member>.listening.json`). serve leaves a line to an open chat only while that wait runs or ended less than 10 minutes ago. Otherwise it answers with `claude -p --resume <session> --fork-session`, which leaves the chat's transcript alone.
 
@@ -329,14 +329,15 @@ Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #9
 - unlimited turns and seats unless a limit is set (#98, #102);
 - a failed turn is tried again after a growing rest instead of retiring the seat; the prompt goes through stdin and a seat gets no connector of its account; a said trigger is told in words; each seat's record says what went wrong (#106–#109);
 - `--said-by all`, under which a claim stands until its seat takes it back; `--claims literal` keeps the rule before (#104, #117, #118, #143);
-- the runner and board views (#119–#125).
+- the runner and board views (#119–#125);
+- Gemini seats (`--agent gemini[:model]`), seats with names of their own (`--agent codex=lead`), at most so many turns at once (`--active-turns 8`), and seats that are the account's own, kept to one Room (`--seats own`) (#153, from #92).
 
 A turn Docker cannot start (a command line too long, no memory) or that ends without reading its prompt is a failed turn, tried again; it stopped its seat, or the whole run, before (#144). A run that cannot start leaves the last run's `wakes.ndjson` alone (#131).
 
 **`sharednet local`**: the local key belongs to an account, so a Goal can start (#100). 0.1.17's local server refuses `goal start` and `goal run` with `owner_account_required`.
 
-**Release verification.** On 2026-12-02 the #126 build ran on production, Room `rom_fxAMrmp1Dn`, with a Claude desktop-app chat as the seat. With the chat's wait running, serve left the line and the chat answered it, and nothing else was posted. With no wait, serve forked within 5 s and posted the outcome. The candidate packed from this release's PR head, with #129, #131–#134, #143, #144 and #146, passes the installed-package smoke: `sharednet-0.1.18.tgz`, SHA-256
-`a772680c3c7a64de5ffd2cbb0b2a03403a62f14c7012c9c1b0bdd26aa20a9e15`. Publish only a tarball packed from the merged commit with the same hash.
+**Release verification.** On 2026-12-02 the #126 build ran on production, Room `rom_fxAMrmp1Dn`, with a Claude desktop-app chat as the seat. With the chat's wait running, serve left the line and the chat answered it, and nothing else was posted. With no wait, serve forked within 5 s and posted the outcome. The candidate packed from this release's PR head, with #129, #131–#134, #143, #144, #146 and #153, passes the installed-package smoke: `sharednet-0.1.18.tgz`, SHA-256
+`a62d6b02ba6706bfadf633ec59ab6e323a255cad39692626623f1eab359e6109`. Publish only a tarball packed from the merged commit with the same hash.
 
 ## Release 0.1.17
 

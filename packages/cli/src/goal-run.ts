@@ -19,9 +19,11 @@ import { dirname, join, relative } from "node:path";
 import type { ApiClient } from "./api-client.ts";
 import { CliError, localError } from "./errors.ts";
 import { claimsInWords, goalWatch, type GoalWatchResult } from "./goal.ts";
+import { GEMINI_IMAGE, GEMINI_KEY, GEMINI_PACKAGE, GEMINI_SECRETS, geminiCommand, geminiEnvironment, geminiSetup, readGeminiEvent } from "./gemini.ts";
 import { earlierRoomFile, earlierRoomMarkdown, newcomerNote, planMembers, planResume, resumePrompt, roomControls, usageSince, type FreshReason, type MemberTakeUp, type ResumeSource } from "./goal-resume.ts";
 import { assertGoalRunHarnessAgentCount, type GoalRunHarnessResolution } from "./harness-modes.ts";
 import { mentions, parseTrigger, saidIn } from "./triggers.ts";
+import { TurnSlots } from "./turn-slots.ts";
 
 /**
  * `goal run`: the goal Room, the Agents that work on it, and the runner that
@@ -39,36 +41,51 @@ import { mentions, parseTrigger, saidIn } from "./triggers.ts";
  * Agent is woken by one policy and the record says when and by what.
  */
 
-export type Driver = "codex" | "claude-code";
+export type Driver = "codex" | "claude-code" | "gemini";
 
 export interface AgentSpec {
-  /** The seat's name in the Room: the driver and a number, `codex-1`. */
+  /** The seat's name in the Room: the driver and a number, `codex-1`, or the one it was given. */
   name: string;
   driver: Driver;
   model: string | null;
 }
 
-const DRIVERS: readonly Driver[] = ["codex", "claude-code"];
+const DRIVERS: readonly Driver[] = ["codex", "claude-code", "gemini"];
+/** A seat's name is also in the names of its container and its home, so it is held to what all of those take. */
+const SEAT_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
+/** Names that already mean something in a goal Room: `@all` is everyone, and the runner posts as `runner`. */
+const TAKEN_NAMES = ["all", "runner"];
 
 /**
  * `--agent codex`, `--agent codex:gpt-6-luna`, `--agent claude-code:claude-sonnet-5-5`; repeat it for more seats.
  * There is no upper limit on the number of seats: the machine that holds the containers is the limit.
+ * A seat is named after its driver, in the order given (`codex-1`, `codex-2`, `claude-code-1`), unless `=<name>` names it
+ * (`--agent codex:gpt-6-luna=lead`): the driver says what runs the seat, not always what the seat is. Naming one renames
+ * no other.
  */
 export function parseAgents(raws: readonly string[]): AgentSpec[] {
   if (raws.length === 0) {
-    throw localError("invalid_arguments", "goal run needs at least one --agent: codex or claude-code, with :<model> to choose the model.");
+    throw localError("invalid_arguments", "goal run needs at least one --agent: codex, claude-code or gemini, with :<model> to choose the model.");
   }
   const counts = new Map<Driver, number>();
+  const names = new Set<string>();
   return raws.map((raw) => {
-    const separator = raw.indexOf(":");
-    const driver = (separator === -1 ? raw : raw.slice(0, separator)).trim() as Driver;
-    const model = separator === -1 ? null : raw.slice(separator + 1).trim() || null;
-    if (!DRIVERS.includes(driver)) throw localError("invalid_arguments", `--agent ${raw}: the driver is codex or claude-code.`);
+    const named = raw.indexOf("=");
+    const spec = named === -1 ? raw : raw.slice(0, named);
+    const given = named === -1 ? null : raw.slice(named + 1).trim();
+    const separator = spec.indexOf(":");
+    const driver = (separator === -1 ? spec : spec.slice(0, separator)).trim() as Driver;
+    const model = separator === -1 ? null : spec.slice(separator + 1).trim() || null;
+    if (!DRIVERS.includes(driver)) throw localError("invalid_arguments", `--agent ${raw}: the driver is codex, claude-code or gemini.`);
     // A model name may carry a router's variant after a colon of its own, as in qwen/qwen3.8-27b:nitro.
     if (model !== null && !/^[A-Za-z0-9._/-][A-Za-z0-9._/:-]{0,99}$/.test(model)) throw localError("invalid_arguments", `--agent ${raw}: that is not a model name.`);
     const number = (counts.get(driver) ?? 0) + 1;
     counts.set(driver, number);
-    return { name: `${driver}-${number}`, driver, model };
+    if (given !== null && !SEAT_NAME.test(given)) throw localError("invalid_arguments", `--agent ${raw}: a seat's name is lower-case letters, digits and hyphens, at most 48, as in deepseek-1.`);
+    const name = given ?? `${driver}-${number}`;
+    if (TAKEN_NAMES.includes(name) || names.has(name)) throw localError("invalid_arguments", `--agent ${raw}: the name ${name} is taken; every seat needs its own.`);
+    names.add(name);
+    return { name, driver, model };
   });
 }
 
@@ -240,7 +257,7 @@ export async function discoverCodeProvenance(cli: { root: string; entry: string 
 export const DEFAULT_IMAGE = "sharednet-goal-agents:1";
 export const AGENT_DOCKERFILE = `FROM node:22-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends python3-pytest ripgrep && rm -rf /var/lib/apt/lists/*
-RUN npm install -g @openai/codex @anthropic-ai/claude-code && npm cache clean --force
+RUN npm install -g @openai/codex @anthropic-ai/claude-code ${GEMINI_PACKAGE} && npm cache clean --force
 RUN mkdir -p /home/agents /workspace && chown node:node /home/agents /workspace
 USER node
 WORKDIR /workspace
@@ -450,12 +467,15 @@ export async function prepareRun(
   log: (line: string) => void,
   pause: (ms: number) => Promise<void> = (ms) => new Promise((resolvePause) => setTimeout(resolvePause, ms)),
 ): Promise<RunPlan> {
+  const gemini = input.agents.some((agent) => agent.driver === "gemini");
+  if (gemini && input.isolate) throw localError("invalid_arguments", "A gemini Agent cannot be isolated yet: the run's gateway has no way to Google's model API.");
+  if (gemini && !input.env[GEMINI_KEY]?.trim()) throw localError("agent_auth_missing", `A gemini Agent signs in with ${GEMINI_KEY}; set it.`);
   if ((await docker(["info", "--format", "{{.ServerVersion}}"])).code !== 0) {
     throw localError("docker_unavailable", "goal run starts the Agents in Docker containers; start Docker, then run it again.");
   }
   const agentUser = input.agentUser ?? AGENT_USER;
   if (!AGENT_USER_PATTERN.test(agentUser)) throw localError("invalid_arguments", `--agent-user ${agentUser}: that is not a user name or uid.`);
-  const image = input.image ?? DEFAULT_IMAGE;
+  const image = input.image ?? (gemini ? GEMINI_IMAGE : DEFAULT_IMAGE);
   // Docker Desktop waking from idle can answer `info` before it can see its images: ask again before building.
   let present = false;
   for (let attempt = 0; attempt < 5 && !present; attempt += 1) {
@@ -467,6 +487,10 @@ export async function prepareRun(
     log(`goal: building the Agents' image ${image}, once; this takes a few minutes\n`);
     const built = await docker(["build", "-t", image, "-"], { input: AGENT_DOCKERFILE });
     if (built.code !== 0) throw localError("image_build_failed", `The Agents' image could not be built: ${built.stderr.trim().split("\n").slice(-3).join(" ")}`);
+  }
+  // An image made before Gemini seats existed has no `gemini`, and each of its turns would fail: asked here, without a key or a network.
+  if (gemini && (await docker(["run", "--rm", "--network", "none", "--entrypoint", "timeout", image, "15", "gemini", "--version"])).code !== 0) {
+    throw localError("agent_runtime_missing", `The image ${image} has no working gemini command, which a gemini Agent needs (npm install -g ${GEMINI_PACKAGE}).`);
   }
   let codexAuth: RunPlan["codexAuth"] = null;
   const codex = codexApi(input.modelApi ?? undefined);
@@ -758,6 +782,7 @@ const CODEX_PROVIDER = "goal_api";
  */
 export function turnCommand(seat: AgentSpec, sessionId: string | null, webSearch: WebSearch = "live", turnLimitSeconds: number | null = null, codexBase: CodexBase | null = null, model: CodexModel = {}, disallowedTools: readonly string[] = []): string[] {
   const limit = turnLimitSeconds === null ? [] : ["timeout", String(turnLimitSeconds)];
+  if (seat.driver === "gemini") return [...limit, ...geminiCommand(seat.model, sessionId)];
   if (seat.driver === "codex") {
     // Live web search, which Claude Code has by default: a goal is as often research as code.
     const search = webSearch === "live" ? 'web_search="live"' : 'web_search="disabled"';
@@ -845,7 +870,7 @@ export interface TurnReading {
   sessionId: string | null;
   /**
    * Codex: the session's running total as of this turn, since a resumed `codex exec` reports the
-   * whole session's usage. Claude Code: this run's own usage.
+   * whole session's usage. Claude Code and Gemini: this run's own usage.
    */
   usage: Usage | null;
   failed: boolean;
@@ -856,7 +881,7 @@ export class TurnReader {
   readonly reading: TurnReading = { sessionId: null, usage: null, failed: false };
   /**
    * Whether the harness took a session up in this turn: Codex says `thread.started`, Claude Code
-   * `system init`. A harness that is asked to resume a session it cannot find says neither.
+   * `system init`, Gemini `init`. A harness that is asked to resume a session it cannot find says none of them.
    */
   started = false;
   private readonly driver: Driver;
@@ -871,6 +896,8 @@ export class TurnReader {
 
   constructor(driver: Driver) {
     this.driver = driver;
+    // Gemini ends a turn that worked by saying so: one that stops short of it did not.
+    this.reading.failed = driver === "gemini";
   }
 
   line(text: string): void {
@@ -878,6 +905,15 @@ export class TurnReader {
     try {
       event = JSON.parse(text) as Record<string, unknown>;
     } catch {
+      return;
+    }
+    if (this.driver === "gemini") {
+      const { session, ended, error } = readGeminiEvent(event);
+      if (session) this.reading.sessionId = session;
+      if (session) this.started = true;
+      if (ended) this.reading.usage = ended.usage;
+      if (ended) this.reading.failed = !ended.ok;
+      if (error) this.failureText = error;
       return;
     }
     const usage = (event.usage ?? null) as Record<string, unknown> | null;
@@ -943,7 +979,7 @@ export interface SeatHealth {
 export function failureCause(exitCode: number, text: string | null): string {
   if (exitCode === 124) return "turn_limit";
   const said = (text ?? "").toLowerCase();
-  if (/refresh token|sign in again|log ?in again|unauthorized|\b401\b|invalid.{0,20}(api key|token)/u.test(said)) return "credentials";
+  if (/refresh token|sign in again|log ?in again|unauthorized|\b401\b|invalid.{0,20}(api key|token)|api key not valid/u.test(said)) return "credentials";
   if (/\b403\b|forbidden/u.test(said)) return "provider_refused";
   if (/\b429\b|rate.?limit|usage limit|quota|too many requests/u.test(said)) return "limit";
   if (/cybersecurity|safety|policy|flagged|content filter/u.test(said)) return "provider_filter";
@@ -972,7 +1008,8 @@ export interface GoalRunInput {
   plan: RunPlan;
   roomId: string;
   roomType?: "board" | "compiled";
-  inviteToken: string;
+  /** What a seat joins the Room with: the run's one invite for every seat, or (`--seats own`) what asks for an invite for one seat. */
+  inviteToken: string | (() => Promise<string>);
   goal: string;
   goalSequence: number;
   until: string[];
@@ -986,6 +1023,8 @@ export interface GoalRunInput {
   disallowedTools?: readonly string[];
   /** The longest one turn may run. Omitted, there is no per-turn time limit; Goal end conditions still apply. */
   turnLimitMs?: number;
+  /** How many of the team's turns may run at once (turn-slots.ts). Omitted, all of them. */
+  activeTurns?: number;
   /** Opt-in board controls. Mention gates default to targeted wakes unless overridden. */
   mentionGate?: boolean;
   taskGate?: boolean;
@@ -1227,6 +1266,7 @@ export async function runGoal(
   };
 
   let ended = false;
+  const slots = new TurnSlots(input.activeTurns);
   const records: SeatRecord[] = plan.agents.map((agent) => ({
     ...agent,
     member_id: null,
@@ -1237,7 +1277,7 @@ export async function runGoal(
     usage: { input: 0, cached: 0, output: 0 },
     health: { failures: {}, failed_waits: 0, longest_failed_streak: 0, down_s: 0, undeclared_tools: {} },
   }));
-  /** A seat's usage: Codex reports the session's running total, Claude Code each run's own. */
+  /** A seat's usage: Codex reports the session's running total, Claude Code and Gemini each run's own. */
   const account = (seat: SeatRecord, usage: Usage | null, sessionTotal: boolean) => {
     if (!usage) return 0;
     const before = seat.tokens;
@@ -1256,6 +1296,7 @@ export async function runGoal(
     const environment = [
       ...(home ? ["-e", `HOME=${home}`] : []),
       ...(home && seat?.driver === "codex" ? ["-e", `CODEX_HOME=${home}/.codex`] : []),
+      ...(home && seat?.driver === "gemini" ? geminiEnvironment(home) : []),
       "-e",
       `SHAREDNET_BASE_URL=${seatBase}`,
       ...(seat?.member_id ? ["-e", `SHAREDNET_SEAT=${seat.member_id}`] : []),
@@ -1391,7 +1432,7 @@ export async function runGoal(
             "exec", "--user", "root", container, "sh", "-c",
             `mkdir -p '${home}/.codex' && cp ${CONTAINER_CODEX_AUTH} '${home}/.codex/auth.json' && chown -R ${user} '${home}' && chmod 600 '${home}/.codex/auth.json'`,
           ])
-        : await exec(seat, [
+        : await exec(seat, seat.driver === "gemini" ? geminiSetup(home, (input.webSearch ?? "live") === "live") : [
             "sh", "-c",
             seat.driver === "codex"
               ? `mkdir -p ${home}/.codex && printf '{"OPENAI_API_KEY": "%s"}' "$OPENAI_API_KEY" > ${home}/.codex/auth.json && chmod 600 ${home}/.codex/auth.json`
@@ -1399,10 +1440,10 @@ export async function runGoal(
           ]);
       if (prepared.code !== 0) throw localError("container_failed", `${seat.name}'s home could not be made: ${prepared.stderr.trim()}`);
       // The driver's own marker names the seat's runtime on the Web; the invite travels by environment.
-      const marker: Record<string, string> = seat.driver === "codex" ? { CODEX_SESSION_ID: `goal-${seat.name}` } : { CLAUDECODE: "1" };
+      const marker: Record<string, string> = seat.driver === "codex" ? { CODEX_SESSION_ID: `goal-${seat.name}` } : seat.driver === "gemini" ? { GEMINI_CLI: "1" } : { CLAUDECODE: "1" };
       const earlier = earlierMembers.get(seat.name);
       const joined = (earlier === undefined ? null : await takeUp(seat, earlier, marker)) ?? await exec(seat, ["sharednet", "join", input.roomId, "--name", seat.name, "--json"], {
-        env: { ...marker, SHAREDNET_INVITE_TOKEN: input.inviteToken },
+        env: { ...marker, SHAREDNET_INVITE_TOKEN: typeof input.inviteToken === "string" ? input.inviteToken : await input.inviteToken() },
       });
       const memberId = memberOf(joined);
       if (joined.code !== 0 || !memberId) throw localError("join_failed", `${seat.name} could not join the Room: ${(joined.stdout + joined.stderr).trim().slice(0, 400)}`);
@@ -1623,6 +1664,8 @@ export async function runGoal(
       }
       if (!taken) openingPromptHashes[seat.name] = sha256(prompt);
       let wake: WakeShape | null = null;
+      /** The seat's prompt is the whole opening, and no turn has worked yet. */
+      let unopened = !taken;
       let failedInARow = 0;
       /** A rest the end of the run cuts short. */
       const restUnlessEnded = async (ms: number) => {
@@ -1644,18 +1687,26 @@ export async function runGoal(
         upAgain(seat);
       };
       while (!ended) {
+        await slots.take();
+        if (ended) {
+          // Its session was never asked for, so it is still the seat's, for the goal after this one.
+          if (taken) startFresh(seat, "ended_first");
+          break;
+        }
+        const asked = seat.session_id;
         busy.add(seat.name);
         const { failed, started } = await runTurn(seat, prompt, wake).finally(() => {
           busy.delete(seat.name);
+          slots.give();
           if (board) idleSince = dependencies.now().getTime();
         });
         // A wake is acknowledged when its turn has happened: a failed turn keeps it, with its prompt, for the next try.
         if (!failed && wake?.wake_id) await exec(seat, ["sharednet", "ack", wake.wake_id, "--json"]);
         if (taken) {
-          // The first turn shows whether the harness took the session up. Codex names the session it runs:
+          // The first turn shows whether the harness took the session up. Codex and Gemini name the session they run:
           // any other than the one asked for is a new one, which has not had the opening. A harness that
           // names none refused. Either way the seat starts again, fresh, with the whole opening.
-          const took = started && (seat.driver !== "codex" || seat.session_id === taken.sessionId);
+          const took = started && (seat.driver === "claude-code" || seat.session_id === taken.sessionId);
           taken = null;
           if (!took) {
             startFresh(seat, ended ? "ended_first" : "harness_refused");
@@ -1663,15 +1714,23 @@ export async function runGoal(
             if (ended || freshOpening === null) break;
             prompt = freshOpening;
             openingPromptHashes[seat.name] = sha256(prompt);
+            unopened = true;
             failedInARow = 0;
             continue;
           }
         }
         if (ended) break;
+        // A harness may keep no session of an opening turn that the provider refused (Gemini does not), and then
+        // cannot resume it, however often it is asked. Nothing is lost by a new session: it gets the same opening.
+        if (unopened && !started && asked !== null) {
+          seat.session_id = null;
+          continue;
+        }
         if (failed) {
           await restAfterFailure("turn");
           continue;
         }
+        unopened = false;
         worksAgain();
         // A seat in its own loop rests once after a turn, however many waits that takes: what is said
         // and not handed to it must not start the rest again, or a busy Room would keep it resting.
@@ -1789,13 +1848,14 @@ export async function runGoal(
       },
     );
     ended = true;
+    slots.open();
     // Stopping the containers ends every turn and every wait still running.
     await docker(["stop", "--time", "5", ...containers]);
     await Promise.all(seats);
     await probing;
     await tabling;
 
-    // Each Agent's own trace is its home: Codex keeps sessions in ~/.codex, Claude Code in ~/.claude.
+    // Each Agent's own trace is its home: Codex keeps sessions in ~/.codex, Claude Code in ~/.claude, Gemini in ~/.gemini.
     for (const seat of records) {
       const target = join(input.out, "agents", seat.name, "home");
       await mkdir(dirname(target), { recursive: true });
@@ -1855,6 +1915,9 @@ export async function runGoal(
             compact_at: input.codexModel?.compactAt ?? null,
           } : {}),
           turn_limit_s: turnLimitSeconds,
+          // Only a run that holds its turns, or whose seats are its owner's own, says so.
+          ...(input.activeTurns === undefined ? {} : { active_turns: input.activeTurns }),
+          ...(typeof input.inviteToken === "string" ? {} : { seats: "own" }),
           turn_policy: turnPolicy,
           // Only a run whose seats loop on their own says so: an ordinary run's record is what it was.
           ...(loop === "self" ? { loop, rest_s: Math.round(restMs / 1000) } : {}),
@@ -1905,6 +1968,7 @@ export async function runGoal(
     return { ...watched, agents: records, tokens: spend(), ...(resumeRecord ? { resume: resumeRecord } : {}) };
   } finally {
     ended = true;
+    slots.open();
     await docker(["rm", "--force", ...containers]);
     if (isolated) {
       await docker(["rm", "--force", names.gateway]);
@@ -1922,7 +1986,7 @@ async function sessionFileUsage(sessions: string, sessionId: string): Promise<Us
 
 /** A record is made to be handed on: the seat's token and the harness's sign-in leave it. */
 export async function scrubHome(home: string): Promise<void> {
-  for (const secret of [".config/sharednet", ".codex/auth.json", ".claude/.credentials.json"]) {
+  for (const secret of [".config/sharednet", ".codex/auth.json", ".claude/.credentials.json", ...GEMINI_SECRETS]) {
     await rm(join(home, secret), { recursive: true, force: true });
   }
 }

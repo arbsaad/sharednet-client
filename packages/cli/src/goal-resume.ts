@@ -2,6 +2,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { localError } from "./errors.ts";
+import { geminiSessionFile } from "./gemini.ts";
 import { claimsInWords } from "./goal.ts";
 import type { AgentSpec, Driver, Usage } from "./goal-run.ts";
 import { standingRule, type Claims } from "./modules/standing.ts";
@@ -10,7 +11,7 @@ import { standingRule, type Claims } from "./modules/standing.ts";
  * `goal run --resume-from <record>`: the next Goal for a swarm that has already worked.
  *
  * A run's record keeps each seat's home (`agents/<seat>/home/`), and a harness keeps its sessions
- * in its home: Codex in `.codex/sessions/`, Claude Code in `.claude/projects/`. So an ended run's
+ * in its home: Codex in `.codex/sessions/`, Claude Code in `.claude/projects/`, Gemini in `.gemini/tmp/`. So an ended run's
  * agents are still on this machine. A run that names the record takes them up again: a seat of
  * the same name and harness gets its home back, and its first turn resumes its own session with
  * the new goal, where a fresh seat would start a session with the whole opening.
@@ -133,7 +134,7 @@ export async function readResumeSource(directory: string): Promise<ResumeSource>
   if (!record(episode) || !Array.isArray(episode.agents)) throw refuse();
   const earlier = record(episode.resume) && record(episode.resume.seats) ? episode.resume.seats : {};
   const seats = episode.agents.flatMap((agent): EarlierSeat[] => {
-    if (!record(agent) || typeof agent.name !== "string" || (agent.driver !== "codex" && agent.driver !== "claude-code")) return [];
+    if (!record(agent) || typeof agent.name !== "string" || (agent.driver !== "codex" && agent.driver !== "claude-code" && agent.driver !== "gemini")) return [];
     const before = earlier[agent.name];
     return [{
       name: agent.name,
@@ -161,6 +162,7 @@ export async function readResumeSource(directory: string): Promise<ResumeSource>
 }
 
 async function sessionFile(home: string, driver: Driver, sessionId: string): Promise<string | null> {
+  if (driver === "gemini") return geminiSessionFile(home, sessionId);
   const root = driver === "codex" ? join(home, ".codex", "sessions") : join(home, ".claude", "projects");
   const files = await readdir(root, { recursive: true }).catch(() => [] as string[]);
   // Codex names a session's file rollout-<time>-<id>.jsonl; Claude Code names it <id>.jsonl, under the directory it worked in.

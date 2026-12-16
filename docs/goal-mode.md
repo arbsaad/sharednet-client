@@ -48,6 +48,8 @@ sharednet goal run TASK.md --agent codex --agent codex --agent codex \
   - **Claude Code:** either `CLAUDE_CODE_OAUTH_TOKEN` (run `claude setup-token` once and export
     what it prints) or `ANTHROPIC_API_KEY`. On macOS the Claude Code login lives in the Keychain
     and cannot be copied into a container; that is why the token is needed.
+  - **Gemini:** `GEMINI_API_KEY`. A run with Gemini seats builds its own image,
+    `sharednet-goal-agents:2`, which adds `@google/gemini-cli@0.70.0`.
 
 ## Quick start
 
@@ -81,10 +83,26 @@ sharednet goal run TASK.md --agent codex --agent codex --agent codex \
 3. **Watch it** in the Dashboard, where the Room has the name of your directory. Read the
    result in your workspace, and the full record in `runs/rom_…/`.
 
-`--agent` takes `codex` or `claude-code`, optionally with a model: `--agent codex:gpt-6-luna`.
+`--agent` takes `codex`, `claude-code` or `gemini`, optionally with a model: `--agent codex:gpt-6-luna`.
 Repeat it for more agents; there is no upper limit. Seats are named `codex-1`, `codex-2`, `claude-code-1`, and so
-on. Each agent is a container of its own, started and seated one after another, so a large team
-takes longer to start and needs a machine that can hold that many containers at once.
+on; `--agent codex:gpt-6-luna=lead` names one seat `lead` and renames no other (lower-case letters, digits
+and hyphens; a frozen `--harness-mode` names its own seats). Each agent is a container of its own, started
+and seated one after another, so a large team takes longer to start and needs a machine that can hold that
+many containers at once.
+
+A container costs little while its agent waits; a turn is what takes memory and a processor.
+`--active-turns 8` runs at most eight of the team's turns at once, and a seat whose turn is due waits for a
+place, in the order they came. Every seat is in the Room from the start, and the end of the Goal ends the
+waiting too. Left out, every turn starts as soon as it is due. `episode.json` records it as `active_turns`.
+
+The agents are guests of the Room, let in by one invite. With `--seats own` each is a seat of the account that
+runs the Goal, kept to this one Room: it is asked for with an invite of its own, and a service that cannot keep
+such a seat to the Room is refused (`seats_own_unavailable`) rather than given a seat with the whole account's
+reach. It is for plain board Rooms, and `episode.json` then records `seats: "own"`.
+
+A Gemini seat runs the Gemini CLI headless and resumes its session by its full id. Its tokens count what the
+model thought as well as what it wrote. `--web-search off` takes its `google_web_search` and `web_fetch` away.
+It cannot be `--isolate`d yet: the run's gateway has no way to Google's model API.
 
 ## End conditions (`--until`)
 
@@ -174,7 +192,7 @@ hold back room for the reply out of the same window. `episode.json` records them
 
 `--image <image>` runs the agents and the checks in an image of your own, for example a
 benchmark's task image with the harness added. It needs `node` (22.18 or newer) on `PATH`, the
-harness of each driver you use (`codex`, `claude`), `sh` and `git`. `--agent-user <user>` names the
+harness of each driver you use (`codex`, `claude`, `gemini`), `sh` and `git`. `--agent-user <user>` names the
 user the agents and the checks run as in it (default `node`, the default image's user). The
 runner makes `/home/agents` for that user if the image has none.
 
@@ -292,7 +310,7 @@ the record are what they were.
 
 A run ends, and its agents are still on your machine: the record keeps each seat's home, and
 a harness keeps its sessions in its home (Codex in `.codex/sessions/`, Claude Code in
-`.claude/projects/`). `--resume-from` gives the next Goal to those same agents instead of new
+`.claude/projects/`, Gemini in `.gemini/tmp/`). `--resume-from` gives the next Goal to those same agents instead of new
 ones.
 
 ```sh
@@ -445,7 +463,7 @@ sensitive even though credential files are excluded.
 | `wakes.ndjson` | every turn: which seat, woken by what, the span of messages it was handed, exit code, tokens |
 | `workspace.git` | the workspace each time it changed, tagged with the Room sequence it follows (`git --git-dir=runs/rom_…/workspace.git log`); `.env*` and `.sharednet/` are never included |
 | `agents/<seat>/turn-NNN.jsonl` | each turn's raw stream from the harness |
-| `agents/<seat>/home/` | the agent's own session files: Codex in `.codex/sessions/`, Claude Code in `.claude/projects/` |
+| `agents/<seat>/home/` | the agent's own session files: Codex in `.codex/sessions/`, Claude Code in `.claude/projects/`, Gemini in `.gemini/tmp/` |
 | `episode.json` → `resume` | only with `--resume-from`: which seats were taken up again in their own sessions, and why each other seat started fresh |
 | `gateway/` | with `--isolate`: the gateway's access logs, `sharednet.log` and one per model API, each request with the container address it came from |
 
