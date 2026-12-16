@@ -6,7 +6,8 @@ import { isAbsolute, join as joinPath, resolve as resolvePathFrom } from "node:p
 import { ApiClient, resolveBaseUrl, sameOrigin } from "./api-client.ts";
 import { compiledPrompt, type CompiledState } from "./compiled.ts";
 import { clearPendingReply, readPendingReply, writePendingReply, type PendingReply } from "./reply-outbox.ts";
-import { addTask, claimTask, controlEvent, controlPaths, latestForeignTaskSequence, noteRead, noteTasks, noteTasksSeen, pendingMentions, projectTasks, readMark, readThrough, recentTasks, taskMessage, withControlLock, type BoardMessage, type TaskAct } from "./board-controls.ts";
+import { addTask, claimTask, controlEvent, controlPaths, latestForeignTaskSequence, noteRead, noteTasks, noteTasksSeen, pendingMentions, projectTasks, readMark, readThrough, recentTasks, taskMessage, type BoardMessage, type TaskAct } from "./board-controls.ts";
+import { withControlLock } from "./control-lock.ts";
 import { isDirected, sbarMissing, sbarRefusal } from "./modules/protocol.ts";
 import { closestHeldTask, duplicateRefusal } from "./modules/state.ts";
 import { BOARD_JSON } from "./modules/board-view.ts";

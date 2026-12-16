@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 
 import { ApiClient, resolveBaseUrl, sameOrigin } from "./api-client.ts";
-import { withControlLock } from "./board-controls.ts";
+import { withControlLock } from "./control-lock.ts";
 import { CliError, localError } from "./errors.ts";
 import {
   getOrCreateInstallationSecret,

@@ -15,6 +15,7 @@ import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { withControlLock } from "./control-lock.ts";
 import { localError } from "./errors.ts";
 import type { SeatWake } from "./wake-driver.ts";
 import { parseSeatWake } from "./wake-plugins.ts";
@@ -595,7 +596,6 @@ export async function readProjectRoom(cwd: string): Promise<ProjectRoom | null> 
 
 async function writeProjectRoom(cwd: string, room: ProjectRoom): Promise<void> {
   const directory = join(cwd, PROJECT_STATE_DIR);
-  await mkdir(directory, { recursive: true });
   // The directory ignores itself, so a project that has no .gitignore entry for
   // it still never commits a cursor file by accident.
   await writeFile(join(directory, ".gitignore"), "*\n", { flag: "w" });
@@ -605,28 +605,41 @@ async function writeProjectRoom(cwd: string, room: ProjectRoom): Promise<void> {
 }
 
 /**
+ * A write of room.json takes milliseconds, so a hold this long is a process
+ * that died holding it. Seats of one directory may sit in other containers (a
+ * goal run mounts one workspace into every seat's), where its pid means nothing.
+ */
+const ROOM_LOCK_STALE_MS = 10_000;
+
+/**
  * Records one seat's cursor in the directory's Room. A different Room
  * replaces the file: a directory is in one Room at a time. `anchorKey` ties
  * the seat to the session that took it; omitted, an existing tie is kept, as
- * is the line the seat is answering when the state names none.
+ * is the line the seat is answering when the state names none. Seats that
+ * write at once take turns, so none loses another's seat, and a seat's cursor
+ * never goes back.
  */
 export async function writeProjectRoomState(
   cwd: string,
   state: ProjectRoomState,
   options: { anchorKey?: string | null; joinedAt?: string } = {},
 ): Promise<void> {
-  const existing = await readProjectRoom(cwd).catch(() => null);
-  const sameRoom = existing !== null && existing.room_id === state.room_id;
-  const previous = sameRoom ? existing.seats[state.member_id] : undefined;
-  const seats = sameRoom ? { ...existing.seats } : {};
-  const answering = state.answering !== undefined ? state.answering : previous?.answering;
-  seats[state.member_id] = {
-    last_sequence: state.last_sequence,
-    anchor_key: options.anchorKey !== undefined ? options.anchorKey : (previous?.anchor_key ?? null),
-    joined_at: options.joinedAt ?? previous?.joined_at ?? null,
-    ...(answering ? { answering } : {}),
-  };
-  await writeProjectRoom(cwd, { schema_version: 2, base_url: state.base_url, room_id: state.room_id, seats });
+  const directory = join(cwd, PROJECT_STATE_DIR);
+  await mkdir(directory, { recursive: true });
+  await withControlLock({ root: directory }, "room", async () => {
+    const existing = await readProjectRoom(cwd).catch(() => null);
+    const sameRoom = existing !== null && existing.room_id === state.room_id;
+    const previous = sameRoom ? existing.seats[state.member_id] : undefined;
+    const seats = sameRoom ? { ...existing.seats } : {};
+    const answering = state.answering !== undefined ? state.answering : previous?.answering;
+    seats[state.member_id] = {
+      last_sequence: Math.max(state.last_sequence, previous?.last_sequence ?? 0),
+      anchor_key: options.anchorKey !== undefined ? options.anchorKey : (previous?.anchor_key ?? null),
+      joined_at: options.joinedAt ?? previous?.joined_at ?? null,
+      ...(answering ? { answering } : {}),
+    };
+    await writeProjectRoom(cwd, { schema_version: 2, base_url: state.base_url, room_id: state.room_id, seats });
+  }, ROOM_LOCK_STALE_MS);
 }
 
 /**

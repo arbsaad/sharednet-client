@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { claimTask, projectTasks, taskMessage, pendingMentions, latestForeignTaskSequence, recentTasks, isTaskMessage, controlPaths, noteRead, readThrough, withControlLock } from "./board-controls.ts";
+import { claimTask, projectTasks, taskMessage, pendingMentions, latestForeignTaskSequence, recentTasks, isTaskMessage, controlPaths, noteRead, readThrough } from "./board-controls.ts";
+import { withControlLock } from "./control-lock.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -60,7 +61,7 @@ describe("before-say addressed messages", () => {
   it.runIf(process.platform === "linux")("recovers an unreaped zombie owner inside a container without init", async () => {
     const root = await mkdtemp(join(tmpdir(), "sn-zombie-lock-"));
     const paths = controlPaths({ HOME: root }, { base_url: "https://example.test", room_id: "r1", member_id: "A" });
-    const worker = `import {withControlLock} from ${JSON.stringify(new URL("./board-controls.ts", import.meta.url).href)}; await withControlLock(${JSON.stringify(paths)}, "task", async () => { console.log("locked"); setInterval(() => {}, 1000); await new Promise(() => {}); });`;
+    const worker = `import {withControlLock} from ${JSON.stringify(new URL("./control-lock.ts", import.meta.url).href)}; await withControlLock(${JSON.stringify(paths)}, "task", async () => { console.log("locked"); setInterval(() => {}, 1000); await new Promise(() => {}); });`;
     const parent = spawn(process.execPath, ["--input-type=module", "-e", `import {spawn} from 'node:child_process'; const c=spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', ${JSON.stringify(worker)}]); c.stdout.once('data', () => { console.log(c.pid); process.kill(process.pid, 'SIGSTOP'); });`], { stdio: ["ignore", "pipe", "pipe"] });
     let pid: number | undefined;
     const state = async (pid: number) => { const s = await readFile(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2, s.lastIndexOf(")") + 3); };
@@ -82,7 +83,7 @@ describe("before-say addressed messages", () => {
     const root = await mkdtemp(join(tmpdir(), "sn-dead-lock-"));
     const paths = controlPaths({ HOME: root }, { base_url: "https://example.test", room_id: "r1", member_id: "A" });
     const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e",
-      `import {withControlLock} from ${JSON.stringify(new URL("./board-controls.ts", import.meta.url).href)}; await withControlLock(${JSON.stringify(paths)}, "task", async () => { console.log("locked"); await new Promise(() => { setInterval(() => {}, 1000); }); });`,
+      `import {withControlLock} from ${JSON.stringify(new URL("./control-lock.ts", import.meta.url).href)}; await withControlLock(${JSON.stringify(paths)}, "task", async () => { console.log("locked"); await new Promise(() => { setInterval(() => {}, 1000); }); });`,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     try {
       await once(child.stdout!, "data");
