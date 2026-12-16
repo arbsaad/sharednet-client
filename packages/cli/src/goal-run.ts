@@ -1104,7 +1104,6 @@ export async function runGoal(
   await mkdir(input.out, { recursive: true });
   if (live) await mkdir(live, { recursive: true });
   const wakeLog = join(input.out, "wakes.ndjson");
-  await writeFile(wakeLog, "");
 
   // `--resume-from`: which seats are taken up again, and where what was said earlier can be read.
   // Without it, `resume` is null and nothing below this point is different from a run before the option.
@@ -1406,6 +1405,8 @@ export async function runGoal(
         .catch(() => undefined);
       throw error;
     }
+    // A fresh wake log only for a run that started: one that could not leaves the last run's in --out as it was.
+    await writeFile(wakeLog, "");
 
     // An isolated seat calls its model at the gateway, with the API's own path; one that is not calls another API itself.
     const api = plan.codexApi ?? codexApi(undefined);
