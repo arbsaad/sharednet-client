@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { localError } from "./errors.ts";
 
+/** What a lock directory somebody holds answers to being renamed onto or removed: it is not empty. Windows says EPERM. */
+const HELD = ["EEXIST", "ENOTEMPTY", ...(process.platform === "win32" ? ["EPERM"] : [])];
+
 async function ownerRunning(pid: number): Promise<boolean> {
   try { process.kill(pid, 0); }
   catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
@@ -36,7 +39,7 @@ export async function withControlLock<T>(paths: { root: string }, kind: "read" |
   let acquired = false;
   const empty = async () => {
     try { await rmdir(lock); } catch (error) {
-      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      if (!["ENOENT", ...HELD].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
     }
   };
   try {
@@ -45,7 +48,7 @@ export async function withControlLock<T>(paths: { root: string }, kind: "read" |
       if (staleAfterMs !== undefined) await utimes(join(candidate, owner), new Date(), new Date());
       try { await rename(candidate, lock); acquired = true; }
       catch (error) {
-        if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        if (!HELD.includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
         const owners = await readdir(lock).catch(error => { if (error.code === "ENOENT") return []; throw error; });
         for (const entry of owners) {
           if (!/^\d+-[a-f0-9-]+$/.test(entry)) continue;
