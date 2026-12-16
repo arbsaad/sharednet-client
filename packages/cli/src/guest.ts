@@ -1672,6 +1672,8 @@ function defaultExec(command: string, input: string, env: Record<string, string>
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
       child.once("error", (error) => resolve({ exitCode: 127, stdout, stderr: stderr + String(error) }));
       child.once("close", (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
+      // A command that ends without reading the wake breaks the pipe; its exit code says what happened.
+      child.stdin.on("error", () => undefined);
       child.stdin.end(input);
     } catch (error) {
       resolve({ exitCode: 127, stdout, stderr: String(error) });
