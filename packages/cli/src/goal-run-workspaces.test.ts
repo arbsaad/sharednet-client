@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { execFile, execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ afterEach(async () => {
  * Two Codex seats with own workspaces against a fake Docker whose checks' container runs its git on this machine. `turn` is
  * what a seat's turn does in its copy; `parks` says whether that turn lasts until the run ends (and is cut short by it).
  */
-async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false) {
+async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false, checks: [merge?: string, handIn?: string] = []) {
   const out = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-"));
   const workspace = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-ws-"));
   cleanup.push(out, workspace, `${workspace}.seats`);
@@ -92,7 +93,7 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
       return { items: said || parked.length < 2 ? [] : (said = true) && [line(3, "codex-1", "DONE"), line(4, "codex-2", "DONE")] };
     },
   } as unknown as ApiClient;
-  const modules = { ...DEFAULT_MODULES, workspaces: parseWorkspaces("own", undefined) };
+  const modules = { ...DEFAULT_MODULES, workspaces: parseWorkspaces("own", ...checks) };
   const ran = await runGoal(client, "sni_owner-seat", "snk_owner-key", {
     plan: { image: DEFAULT_IMAGE, agents: seats, workspace, cli: { root: "/opt/cli", entry: "src/main.ts" }, codexAuth: { kind: "login", file: "/Users/someone/.codex/auth.json" }, claudeAuth: null },
     roomId: ROOM, inviteToken: "rit_invite", goal: "Find and fix the bugs.", goalSequence: 1, until: UNTIL, baseUrl: "http://127.0.0.1:3117", out, checkEveryMs: 60_000, quietChecks: true, modules,
@@ -152,5 +153,24 @@ describe("goal run --workspaces own", () => {
     expect(merges.map((merge) => [merge.seat, merge.turn, merge.outcome])).toEqual([["codex-1", 1, "merged"], ["codex-1", 1, "nothing"], ["codex-2", 1, "cut"]]);
     expect(git(workspace, "diff", "--name-only", "HEAD~1")).toBe("codex-1.txt\n");
     expect(git(workspace, "show", "refs/seats/codex-2:codex-2.txt")).toBe("half of codex-2\n");
+  }, 30_000);
+
+  it("with a merge check, merges a turn the end cuts short too, and undoes at the end what the hand-in check fails on", async () => {
+    const { workspace, merges } = await ownRun((name, copy) => writeFile(join(copy, `${name}.txt`), `half of ${name}\n`), (name) => name === "codex-2", () => false, ["test ! -e broken", "test ! -e codex-1.txt"]);
+    expect(merges.map((merge) => [merge.seat, merge.turn, merge.outcome])).toEqual([["codex-1", 1, "merged"], ["codex-1", 1, "nothing"], ["codex-2", 1, "merged"], ["codex-1", 1, "undone"], ["runner", 0, "handed_in"]]);
+    expect(git(workspace, "ls-files")).toBe("codex-2.txt\nf.txt\n");
+    expect(git(workspace, "show", "refs/seats/codex-1:codex-1.txt")).toBe("half of codex-1\n");
+  }, 30_000);
+
+  it("does not keep a seat waiting for its merge: it goes on while the check runs", async () => {
+    // The merge check passes only once both seats have gone on to wait for messages.
+    const flags = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-flags-"));
+    cleanup.push(flags);
+    const waits = new Set<string>();
+    const { merges } = await ownRun((name, copy) => writeFile(join(copy, `${name}.txt`), name), () => false, (args) => {
+      if (args.includes("wait") && waits.add(args.find((arg) => arg.startsWith(`${containerName(ROOM)}-`))!).size === 2) writeFileSync(join(flags, "both"), "");
+      return false;
+    }, [`while [ ! -e '${flags}/both' ]; do sleep 0.02; done`]);
+    expect(merges.slice(0, 2).map((merge) => merge.outcome)).toEqual(["merged", "merged"]);
   }, 30_000);
 });
