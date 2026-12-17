@@ -95,6 +95,13 @@ A container costs little while its agent waits; a turn is what takes memory and 
 place, in the order they came. Every seat is in the Room from the start, and the end of the Goal ends the
 waiting too. Left out, every turn starts as soon as it is due. `episode.json` records it as `active_turns`.
 
+A provider's own filter sometimes refuses ordinary work (fixing an overflow or a double free can look like
+looking for a hole), and a session it refused twice is refused again nearly every time it is asked.
+`--refused-model codex:gpt-6-luna` gives such a turn to another model: after two refusals in a row it finishes the
+turn in the same session, with the same prompt. The seat's next turn is its own model's again, whatever came of that
+one, in a new session that starts with the opening and the last words of the one before. It is one model for a driver, repeated with commas (`codex:gpt-6-luna,claude-code:claude-sonnet-5-5`). Left out, the seat asks its
+own model again, with longer rests between. The turn's line in `wakes.ndjson` then has `model`.
+
 The agents are guests of the Room, let in by one invite. With `--seats own` each is a seat of the account that
 runs the Goal, kept to this one Room: it is asked for with an invite of its own, and a service that cannot keep
 such a seat to the Room is refused (`seats_own_unavailable`) rather than given a seat with the whole account's

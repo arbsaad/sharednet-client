@@ -34,7 +34,7 @@ const begins = (seat: string) => ({ type: "init", session_id: session(seat) });
 const works = (seat: string) => [begins(seat), { type: "result", status: "success", stats: { total_tokens: 16, input_tokens: 3, input: 1, cached: 2 } }];
 
 /** A whole run of Gemini seats against a fake Docker and service. `turn` answers each turn; the goal ends once `over` says so. */
-async function run(agents: string[], script: { turn: (seat: string, n: number, call: Call) => Promise<Answer> | Answer; over: () => boolean; stopped?: () => void }, input: Partial<GoalRunInput> = {}) {
+async function run(agents: string[], script: { turn: (seat: string, n: number, call: Call) => Promise<Answer> | Answer; over: () => boolean; stopped?: () => void; wakes?: number }, input: Partial<GoalRunInput> = {}) {
   const out = input.out ?? await temporary();
   const seats = parseAgents(agents);
   const calls: Call[] = [];
@@ -49,8 +49,8 @@ async function run(agents: string[], script: { turn: (seat: string, n: number, c
     if (args[0] === "stop") script.stopped?.();
     let answer: Answer = {};
     if (command[0] === "sharednet" && command[1] === "join") answer = { stdout: JSON.stringify({ member_id: `i_${seat.replace(/-/g, "")}0000` }) };
-    if (command[0] === "sharednet" && command[1] === "wait") answer = { stdout: JSON.stringify({ fired: ["closed"], messages: [] }) };
-    if (command[0] === "gemini") {
+    if (command[0] === "sharednet" && command[1] === "wait") answer = { stdout: JSON.stringify((script.wakes ?? 0) > 0 && script.wakes!-- ? { wake_id: `w${script.wakes}`, fired: ["message"], from: 2, through: 2, messages: [{ sequence: 2, content: "go on", sender: { member_id: "i_other000000", name: "other" } }] } : { fired: ["closed"], messages: [] }) };
+    if (command[0] === "gemini" || command[0] === "codex") {
       turns.set(seat, (turns.get(seat) ?? 0) + 1);
       answer = await script.turn(seat, turns.get(seat)!, call);
     }
@@ -69,7 +69,7 @@ async function run(agents: string[], script: { turn: (seat: string, n: number, c
     plan: { image: "synthetic:1", agents: seats, workspace: out, cli: { root: "/opt/synthetic", entry: "main.js" }, codexAuth: null, claudeAuth: null },
     roomId: ROOM, inviteToken: "rit_guests", goal: "Do it.", goalSequence: 1, until: GOAL.until, baseUrl: "https://www.sharednet.ai", out, checkEveryMs: 60_000, quietChecks: true, ...input,
   }, { docker, now: () => new Date((clock += 1_000)), sleep: () => new Promise((resolve) => setTimeout(resolve, 1)) });
-  return { result, calls, out, episode: JSON.parse(await readFile(join(out, "episode.json"), "utf8")) as Record<string, unknown>, turns: calls.filter((call) => call.command[0] === "gemini") };
+  return { result, calls, out, episode: JSON.parse(await readFile(join(out, "episode.json"), "utf8")) as Record<string, unknown>, turns: calls.filter((call) => call.command[0] === "gemini" || call.command[0] === "codex") };
 }
 
 describe("--agent …=<seat name>", () => {
@@ -116,6 +116,92 @@ describe("Gemini seats in a whole run", () => {
     expect(turns.map((call) => call.command.includes("--resume"))).toEqual([false, true, false]);
     expect(new Set(turns.map((call) => call.input)).size).toBe(1);
     expect(result.agents[0]).toMatchObject({ turns: 3, failed_turns: 2 });
+  });
+});
+
+describe("--refused-model", () => {
+  const filtered = (seat: string) => ({ lines: [begins(seat), { type: "result", status: "error", error: { message: "This content was flagged for possible cybersecurity risk. If you’re doing authorized security work, apply for access." } }] });
+  const modelOf = (call: Call) => call.command[call.command.indexOf("--model") + 1];
+
+  it("gives a turn refused twice in a row to the other model, in the same session with the same prompt, and the next turn back in a new one", async () => {
+    let over = false;
+    const { result, turns, episode, out } = await run(["codex:strong"], {
+      over: () => over,
+      wakes: 2,
+      turn: (_seat, n) => {
+        over = n > 4;
+        // Codex reports a session's total, which starts again with a new session.
+        const total = [0, 0, 0, 100, 10, 25][n]!;
+        const thread = { type: "thread.started", thread_id: n < 4 ? "first" : "second" };
+        if (n < 3) return { code: 1, lines: [thread, { type: "turn.failed", error: { message: "This content was flagged for possible cybersecurity risk." } }] };
+        return { lines: [thread, { type: "item.completed", item: { type: "agent_message", text: `did ${n}` } }, { type: "turn.completed", usage: { input_tokens: total, cached_input_tokens: 0, output_tokens: 0 } }] };
+      },
+    }, { refusedModels: { codex: "cheap" } });
+    expect(turns.map((call) => call.command[call.command.indexOf("-m") + 1])).toEqual(["strong", "strong", "cheap", "strong", "strong"]);
+    expect(turns.map((call) => ["first", "second"].find((id) => call.command.includes(id)) ?? null)).toEqual([null, "first", "first", null, "second"]);
+    const prompts = turns.map((call) => call.input!);
+    expect(new Set(prompts.slice(0, 3)).size).toBe(1);
+    // The new session starts with the opening, where the one before stopped, and what woke the seat.
+    expect(prompts[3]!.startsWith(prompts[0]!)).toBe(true);
+    expect(prompts[3]!.slice(prompts[0]!.length)).toMatch(/did 3[^]*go on/u);
+    expect(prompts[4]).not.toContain("did ");
+    expect((await readFile(join(out, "wakes.ndjson"), "utf8")).trim().split("\n").map((line) => (JSON.parse(line) as { model?: string }).model ?? null)).toEqual([null, null, "cheap", null, null]);
+    expect(episode).toMatchObject({ refused_models: { codex: "cheap" } });
+    expect(result.agents[0]).toMatchObject({ turns: 5, failed_turns: 2, session_id: "second", usage: { input: 125 }, health: { failures: { provider_filter: 2 } } });
+  });
+
+  /** Codex turns in order: `refused`, `broken` (the service), or what the agent says last. Which session each ran in: `s1`, then `s2`, … */
+  const codexRun = async (wakes: number, ...answers: string[]) => {
+    let [over, sessions] = [false, 0];
+    const ran = await run(["codex:strong"], {
+      over: () => over,
+      wakes,
+      turn: (_seat, n, call) => {
+        over = n === answers.length;
+        if (!call.command.includes("resume")) sessions += 1;
+        const thread = { type: "thread.started", thread_id: `s${sessions}` }, failed = (message: string) => ({ code: 1, lines: [thread, { type: "turn.failed", error: { message } }] });
+        const answer = answers[n - 1]!;
+        if (answer === "refused") return failed("This content was flagged for possible cybersecurity risk.");
+        if (answer === "broken") return failed("503 Service Unavailable");
+        return { lines: [thread, { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 0 } }] };
+      },
+    }, { refusedModels: { codex: "cheap" } });
+    return { ...ran, asked: ran.turns.map((call) => `${call.command[call.command.indexOf("-m") + 1]} ${call.command.find((arg) => /^s\d$/u.test(arg)) ?? "new"}`) };
+  };
+
+  it("goes back to the seat's own model, with the turn still to do, when the other one cannot run", async () => {
+    const { asked, turns } = await codexRun(1, "first words", "refused", "refused", "broken", "refused", "refused", "broken", "done");
+    expect(asked).toEqual(["strong new", "strong s1", "strong s1", "cheap s1", "strong new", "strong s2", "cheap s2", "strong new"]);
+    const [opening, wake] = [turns[0]!.input!, turns[1]!.input!];
+    // The opening once, and what woke the seat, however often it starts again.
+    for (const at of [4, 7]) expect(turns[at]!.input!.split(opening).length - 1).toBe(1);
+    for (const at of [4, 7]) expect(turns[at]!.input!.endsWith(wake)).toBe(true);
+  });
+
+  it("keeps the session's id in the record when the run ends after the other model's turn", async () => {
+    const { result } = await codexRun(0, "refused", "refused", "done");
+    expect(result.agents[0]).toMatchObject({ session_id: "s1", usage: { input: 100 } });
+  });
+
+  it("counts only refusals in a row", async () => {
+    const { asked } = await codexRun(0, "refused", "broken", "refused", "done");
+    expect(asked).toEqual(["strong new", "strong s1", "strong s1", "strong s1"]);
+  });
+
+  it("is only for refusals by the filter, and for a seat that has another model", async () => {
+    for (const [agent, answer] of [["gemini:strong", (seat: string) => ({ lines: [begins(seat), { type: "result", status: "error", error: { message: "503 overloaded" } }] })], ["gemini:cheap", filtered]] as const) {
+      let over = false;
+      const { turns, episode } = await run([agent], {
+        over: () => over,
+        turn: (seat, n) => {
+          if (n < 4) return answer(seat);
+          over = true;
+          return { lines: works(seat) };
+        },
+      }, { refusedModels: { gemini: "cheap" } });
+      expect(new Set(turns.map(modelOf))).toEqual(new Set([agent.slice(7)]));
+      expect(episode.ended_by).toMatchObject({ trigger: "after 2h" });
+    }
   });
 });
 
@@ -261,6 +347,8 @@ describe("--seats own", () => {
       [["--seats", "own", "--type", "compiled"], "--seats own is for plain board Rooms"],
       [["--active-turns", "0"], "--active-turns is how many turns"],
       [["--active-turns", "2.5"], "--active-turns is how many turns"],
+      [["--refused-model", "gemini"], "names one model for a driver"],
+      [["--refused-model", "codex:gpt-6-luna"], "no codex seat of this run"],
       [["--isolate"], "cannot be isolated yet"],
       [["--harness-mode", "research/baseline@1"], "names its own seats", "codex:gpt-test=lead"],
     ] as const) {

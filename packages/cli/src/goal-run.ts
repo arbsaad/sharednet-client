@@ -20,7 +20,7 @@ import type { ApiClient } from "./api-client.ts";
 import { CliError, localError } from "./errors.ts";
 import { claimsInWords, goalWatch, type GoalWatchResult } from "./goal.ts";
 import { GEMINI_IMAGE, GEMINI_KEY, GEMINI_PACKAGE, GEMINI_SECRETS, geminiCommand, geminiEnvironment, geminiSetup, readGeminiEvent } from "./gemini.ts";
-import { earlierRoomFile, earlierRoomMarkdown, newcomerNote, planMembers, planResume, resumePrompt, roomControls, usageSince, type FreshReason, type MemberTakeUp, type ResumeSource } from "./goal-resume.ts";
+import { earlierRoomFile, earlierRoomMarkdown, newcomerNote, planMembers, planResume, resumePrompt, roomControls, addUsage, usageSince, type FreshReason, type MemberTakeUp, type ResumeSource } from "./goal-resume.ts";
 import { assertGoalRunHarnessAgentCount, type GoalRunHarnessResolution } from "./harness-modes.ts";
 import { mentions, parseTrigger, saidIn } from "./triggers.ts";
 import { TurnSlots } from "./turn-slots.ts";
@@ -87,6 +87,19 @@ export function parseAgents(raws: readonly string[]): AgentSpec[] {
     names.add(name);
     return { name, driver, model };
   });
+}
+
+/** `--refused-model codex:gpt-6-luna`, repeated or with commas: for each driver, the model that takes a turn its provider keeps refusing. */
+export type RefusedModels = Partial<Record<Driver, string>>;
+
+export function parseRefusedModels(raw: string | undefined, agents: readonly AgentSpec[]): RefusedModels {
+  const models: RefusedModels = {};
+  for (const { driver, model } of raw === undefined ? [] : parseAgents(raw.split(","))) {
+    if (model === null || models[driver]) throw localError("invalid_arguments", "--refused-model names one model for a driver, as in codex:gpt-6-luna.");
+    if (!agents.some((agent) => agent.driver === driver && agent.model !== model)) throw localError("invalid_arguments", `--refused-model ${driver}:${model}: no ${driver} seat of this run has another model.`);
+    models[driver] = model;
+  }
+  return models;
 }
 
 // ---- Docker ----
@@ -280,6 +293,16 @@ const FAILED_TURN_REST_MS = 120_000;
 const FAILED_TURN_REST_CAP_MS = 1_800_000;
 /** The run's log says so once when a seat has failed this many times in a row, and once when it works again. */
 const FAILED_TURNS_NOTED = 3;
+/**
+ * With `--refused-model`: after this many refusals in a row by the provider's own filter, the other model takes the turn. Asking the
+ * same model again works after one refusal and hardly ever after two (2026-12-16, 64 seats: 4 of 4 after one; after two, 7 of 7 were
+ * refused at least twice more, up to 65 times in 48 minutes). What it refuses is the session as it has grown: of five such sessions,
+ * the model itself went on with none, the other model with all five, and the model after that turn with none again; in a new session
+ * it went on with the same work in all five.
+ */
+const REFUSALS_BEFORE_OTHER_MODEL = 2;
+/** What a seat is told when its own model starts a new session, after another took a turn it kept being refused. */
+const newSessionNote = (words: string | null) => `You have worked on this Goal before, in a session that ended: what you did is in the workspace and the Room.${words ? ` Your last turn ended with:\n${words}` : ""}`;
 export const failedTurnRestMs = (failedInARow: number): number => Math.min(FAILED_TURN_REST_CAP_MS, FAILED_TURN_REST_MS * 2 ** Math.max(0, failedInARow - 1));
 
 /** The gateway of an isolated run: the one container on its internal network that has a way out. */
@@ -891,6 +914,8 @@ export class TurnReader {
   private codexTurnFailed = false;
   /** The last thing the harness said about a failure, for the seat's health record. */
   failureText: string | null = null;
+  /** The last thing the agent said, where the harness's stream marks it. */
+  lastWords: string | null = null;
   /** Calls to tools that reach the seat through an MCP server. A run gives its seats none: any here came from elsewhere. */
   readonly undeclaredTools: Record<string, number> = {};
 
@@ -926,7 +951,8 @@ export class TurnReader {
       if (event.type === "error") this.codexErrors += 1;
       if (event.type === "error" && typeof event.message === "string") this.failureText = event.message;
       if (event.type === "turn.failed" && typeof (event.error as { message?: unknown } | undefined)?.message === "string") this.failureText = (event.error as { message: string }).message;
-      const item = (event.type === "item.completed" ? event.item : null) as { type?: unknown; server?: unknown; tool?: unknown } | null;
+      const item = (event.type === "item.completed" ? event.item : null) as { type?: unknown; text?: unknown; server?: unknown; tool?: unknown } | null;
+      if (item?.type === "agent_message" && typeof item.text === "string") this.lastWords = item.text;
       if (item?.type === "mcp_tool_call") {
         const name = `${typeof item.server === "string" ? item.server : "?"}.${typeof item.tool === "string" ? item.tool : "?"}`;
         this.undeclaredTools[name] = (this.undeclaredTools[name] ?? 0) + 1;
@@ -946,6 +972,7 @@ export class TurnReader {
         };
       }
       if (event.is_error === true) this.reading.failed = true;
+      if (typeof event.result === "string") this.lastWords = event.result;
       if (event.is_error === true) this.failureText = typeof event.result === "string" ? event.result : typeof event.subtype === "string" ? event.subtype : null;
     }
     if (event.type === "assistant") {
@@ -1025,6 +1052,8 @@ export interface GoalRunInput {
   turnLimitMs?: number;
   /** How many of the team's turns may run at once (turn-slots.ts). Omitted, all of them. */
   activeTurns?: number;
+  /** Who takes a turn that a seat's provider keeps refusing. Omitted, the seat asks its own model again. */
+  refusedModels?: RefusedModels;
   /** Opt-in board controls. Mention gates default to targeted wakes unless overridden. */
   mentionGate?: boolean;
   taskGate?: boolean;
@@ -1278,13 +1307,16 @@ export async function runGoal(
     health: { failures: {}, failed_waits: 0, longest_failed_streak: 0, down_s: 0, undeclared_tools: {} },
   }));
   /** A seat's usage: Codex reports the session's running total, Claude Code and Gemini each run's own. */
+  /** What a seat had spent when it started its present session, if that is not its first of this run. */
+  const spentBefore = new Map<string, Usage>();
   const account = (seat: SeatRecord, usage: Usage | null, sessionTotal: boolean) => {
     if (!usage) return 0;
     const before = seat.tokens;
     // A session taken up from an earlier run had a total before this run began: only what comes after it is this run's.
     const earlier = resume?.seats.get(seat.name)?.baseline;
+    const ended = spentBefore.get(seat.name);
     seat.usage = sessionTotal
-      ? earlier ? usageSince(usage, earlier) : usage
+      ? ended ? addUsage(ended, usage) : earlier ? usageSince(usage, earlier) : usage
       : { input: seat.usage.input + usage.input, cached: seat.usage.cached + usage.cached, output: seat.usage.output + usage.output };
     seat.tokens = freshTokens(seat.usage);
     return seat.tokens - before;
@@ -1476,7 +1508,7 @@ export async function runGoal(
       ? { url: `http://${GATEWAY_ALIAS}:${GATEWAY_PORTS.openai}${api.path}`, custom: api.custom }
       : api.custom ? { url: `${api.origin}${api.path}`, custom: true } : null;
 
-    const runTurn = async (seat: SeatRecord, prompt: string, wake: WakeShape | null) => {
+    const runTurn = async (seat: SeatRecord, prompt: string, wake: WakeShape | null, otherModel: string | null = null, anew = false) => {
       if (input.roomType === "compiled") {
         // The CLI inside the seat's container holds its own credential; the owner cannot render its obligations.
         const opened = await exec(seat, ["sharednet", "open", "--json"]);
@@ -1496,7 +1528,7 @@ export async function runGoal(
       const reader = new TurnReader(seat.driver);
       const startedAt = dependencies.now().toISOString();
       let writes = Promise.resolve();
-      const command = turnCommand(seat, seat.session_id, input.webSearch ?? "live", turnLimitSeconds, codexBase, input.codexModel ?? {}, input.disallowedTools ?? []);
+      const command = turnCommand(otherModel ? { ...seat, model: otherModel } : seat, anew ? null : seat.session_id, input.webSearch ?? "live", turnLimitSeconds, codexBase, input.codexModel ?? {}, input.disallowedTools ?? []);
       if (input.taskGate && seat.driver === "claude-code") command.push("--settings", TASK_HOOK_SETTINGS);
       if (view) void feed(() => view.turn(seat.name, true));
       const result = await exec(seat, command, {
@@ -1514,21 +1546,21 @@ export async function runGoal(
       if (result.stderr.trim()) await writeFile(join(directory, `turn-${number}.stderr.txt`), result.stderr);
       const reading = reader.reading;
       for (const [tool, calls] of Object.entries(reader.undeclaredTools)) seat.health.undeclared_tools[tool] = (seat.health.undeclared_tools[tool] ?? 0) + calls;
+      if (anew && reading.sessionId) spentBefore.set(seat.name, seat.usage);
       seat.session_id = reading.sessionId ?? seat.session_id;
       const spent = account(seat, reading.usage, seat.driver === "codex");
       // A turn the end of the goal stopped did not fail; its spend is lost with it, as the harness reports at a turn's end.
       const cut = ended && result.code !== 0;
       const failed = !cut && (result.code !== 0 || reading.failed);
       if (failed) seat.failed_turns += 1;
-      if (failed) {
-        const cause = failureCause(result.code, reader.failureText ?? result.stderr.slice(-2_000));
-        seat.health.failures[cause] = (seat.health.failures[cause] ?? 0) + 1;
-      }
+      const cause = failed ? failureCause(result.code, reader.failureText ?? result.stderr.slice(-2_000)) : null;
+      if (cause) seat.health.failures[cause] = (seat.health.failures[cause] ?? 0) + 1;
       await appendFile(
         wakeLog,
         `${JSON.stringify({
           seat: seat.name,
           turn: seat.turns,
+          ...(otherModel ? { model: otherModel } : {}),
           wake_id: wake?.wake_id ?? null,
           fired: wake?.fired ?? ["goal"],
           from: wake?.from ?? null,
@@ -1543,7 +1575,7 @@ export async function runGoal(
           cut_by_end: cut,
         })}\n`,
       );
-      return { failed, started: reader.started };
+      return { failed, refused: cause === "provider_filter", words: reader.lastWords, started: reader.started };
     };
 
     /** What the module slots add to a wake: what has been asked of the seat, and who is doing what. */
@@ -1663,10 +1695,17 @@ export async function runGoal(
         } else prompt = opening;
       }
       if (!taken) openingPromptHashes[seat.name] = sha256(prompt);
+      const wholeOpening = freshOpening ?? prompt;
       let wake: WakeShape | null = null;
       /** The seat's prompt is the whole opening, and no turn has worked yet. */
       let unopened = !taken;
       let failedInARow = 0;
+      /** Refusals by the provider's filter in a row; what `--refused-model` gives the next turn to, if anything. */
+      let refusals = 0;
+      const refusedModel = input.refusedModels?.[seat.driver] ?? seat.model;
+      /** The next turn starts a new session: the present one holds what the seat's own model is refused for. */
+      let anew = false;
+      const otherModel = () => (refusedModel !== seat.model && refusals >= REFUSALS_BEFORE_OTHER_MODEL ? refusedModel : null);
       /** A rest the end of the run cuts short. */
       const restUnlessEnded = async (ms: number) => {
         for (let left = ms; left > 0 && !ended; left -= 1_000) await sleep(Math.min(1_000, left));
@@ -1693,9 +1732,11 @@ export async function runGoal(
           if (taken) startFresh(seat, "ended_first");
           break;
         }
-        const asked = seat.session_id;
+        const asked = anew ? null : seat.session_id;
         busy.add(seat.name);
-        const { failed, started } = await runTurn(seat, prompt, wake).finally(() => {
+        const other = otherModel();
+        if (other) log(`goal: ${seat.name}'s provider refused its turn ${refusals} times in a row; ${other} takes it\n`);
+        const { failed, refused, words, started } = await runTurn(seat, prompt, wake, other, anew).finally(() => {
           busy.delete(seat.name);
           slots.give();
           if (board) idleSince = dependencies.now().getTime();
@@ -1726,7 +1767,16 @@ export async function runGoal(
           seat.session_id = null;
           continue;
         }
+        // Whatever came of the other model's turn, the seat's own model goes on in a new session.
+        anew = other !== null || (anew && !started);
+        refusals = refused && !other ? refusals + 1 : 0;
         if (failed) {
+          // The provider is up and said no: nothing to rest for while another model is to have the turn soon.
+          if (refused && !other && refusedModel !== seat.model) continue;
+          if (other && !unopened) {
+            prompt = [wholeOpening, newSessionNote(words), prompt].join("\n\n");
+            unopened = true;
+          }
           await restAfterFailure("turn");
           continue;
         }
@@ -1787,7 +1837,8 @@ export async function runGoal(
         const context = await wakeContext(seat, wake, passed);
         // The board view's wake starts with the board; the posts handed to the seat follow it.
         const told = [loop === "self" && wake.messages.length === 0 ? restPrompt(wake, unrouted) : wakePrompt(wake, turnPolicy), ...resting];
-        prompt = (boardView ? [...context, ...told] : [...told, ...context]).join("\n\n");
+        prompt = [...(other ? [wholeOpening, newSessionNote(words)] : []), ...(boardView ? [...context, ...told] : [...told, ...context])].join("\n\n");
+        unopened = other !== null;
       }
     };
     const seats = records.map((seat) =>
@@ -1917,6 +1968,7 @@ export async function runGoal(
           turn_limit_s: turnLimitSeconds,
           // Only a run that holds its turns, or whose seats are its owner's own, says so.
           ...(input.activeTurns === undefined ? {} : { active_turns: input.activeTurns }),
+          ...(Object.keys(input.refusedModels ?? {}).length ? { refused_models: input.refusedModels } : {}),
           ...(typeof input.inviteToken === "string" ? {} : { seats: "own" }),
           turn_policy: turnPolicy,
           // Only a run whose seats loop on their own says so: an ordinary run's record is what it was.
