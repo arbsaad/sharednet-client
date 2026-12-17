@@ -350,6 +350,36 @@ describe("--workspaces own", () => {
     expect(git(main, "show", "refs/seats/b:b.txt")).toBe("half\n");
   });
 
+  it("with --merge-on commit, merges what a seat committed while its turn runs, once, and not what it has not committed", async () => {
+    const { main, workspaces } = await team("test ! -e broken");
+    const running = [{ seat: "a", turn: 1 }, { seat: "b", turn: 1 }];
+    const asked = async () => (await workspaces.giveCommitted(running)).map((merge) => [merge.seat, merge.outcome, merge.commit]);
+    for (const seat of ["a", "b"]) await workspaces.takeIn(seat);
+    expect(await asked()).toEqual([]);
+    const commit = async (seat: string, file: string) => {
+      await writeFile(join(workspaces.copy(seat), file), "x\n");
+      git(workspaces.copy(seat), "add", file);
+      git(workspaces.copy(seat), "commit", "-q", "-m", file);
+    };
+    await commit("a", "whole.txt");
+    await writeFile(join(workspaces.copy("a"), "half.txt"), "half\n");
+    expect(await asked()).toEqual([["a", "merged", true]]);
+    expect(git(main, "ls-files")).toContain("whole.txt");
+    expect(git(main, "ls-files")).not.toContain("half.txt");
+    expect(await asked()).toEqual([]);
+    // What the others merged, taken in as a turn starts, is not the seat's own commit.
+    await workspaces.takeIn("b");
+    expect(await asked()).toEqual([]);
+    // A commit that breaks main does not go in, and is not tried again by itself; the turn's end gives it again, with what mends it.
+    await commit("b", "broken");
+    expect(await asked()).toEqual([["b", "check_failed", true]]);
+    expect(await asked()).toEqual([]);
+    await rm(join(workspaces.copy("b"), "broken"));
+    await commit("b", "mended.txt");
+    expect((await workspaces.give("b", 1)).outcome).toBe("merged");
+    expect((await workspaces.give("a", 1)).files).toEqual(["half.txt"]);
+  });
+
   it("keeps a turn cut short in its seat's copy without merging it", async () => {
     const { main, workspaces } = await team();
     await writeFile(join(workspaces.copy("a"), "half.txt"), "half\n");
@@ -374,6 +404,11 @@ describe("--workspaces own", () => {
     expect(() => parseWorkspaces(undefined, "make check")).toThrow("add --workspaces own");
     expect(parseWorkspaces("own", undefined, "make test")).toEqual({ kind: "own", mergeCheck: null, handInCheck: "make test" });
     expect(() => parseWorkspaces("shared", undefined, "make test")).toThrow("--hand-in-check runs on what the seats' turns merged");
+    expect(parseWorkspaces("own", undefined, undefined, "turn")).toEqual({ kind: "own", mergeCheck: null });
+    expect(() => parseWorkspaces("own", undefined, undefined, "save")).toThrow("--merge-on must be turn or commit");
+    expect(() => parseWorkspaces(undefined, undefined, undefined, "commit")).toThrow("add --workspaces own");
+    expect(workspacesRule(parseWorkspaces("own", undefined))).toContain("when it ends, what you changed is committed and merged into the team's, and the others");
+    expect(workspacesRule(parseWorkspaces("own", undefined, undefined, "commit"))).toContain("what you commit is merged into the team's at once, and when the turn ends");
     expect(workspacesRule(parseWorkspaces(undefined, undefined))).toBeNull();
     expect(workspacesRule(parseWorkspaces("own", "make check"))).toContain("after which `make check` fails");
   });

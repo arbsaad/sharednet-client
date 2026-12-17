@@ -30,7 +30,7 @@ before any of these options existed. A run records what it used in `episode.json
 | Delivery | which posts a resumed seat is given, and what else comes with them | everything new at the start of the turn; more on `sharednet read` | `--mention-gate`, `--topology`, `--activity-view[=runner]` |
 | Board | what a post is, and what a seat may publish | plain posts | `--task-gate`, `--task-judge`, `--task-board`, `--message-schema`, `--type compiled` |
 | Stop | when the run ends | the first `--until` trigger to fire | `--until`, `--said-by`, `--claims`, `--check-every`, `--quiet-checks` |
-| Workspace | where work lands | one shared `/workspace` that every seat writes to | `--workspace`, `--workspaces`, `--merge-check`, `--hand-in-check` |
+| Workspace | where work lands | one shared `/workspace` that every seat writes to | `--workspace`, `--workspaces`, `--merge-check`, `--hand-in-check`, `--merge-on` |
 
 Options marked new below came with the modules; the others were there before and are listed so
 that every option has one place.
@@ -198,6 +198,12 @@ what had passed before: a check that picks its tests by what changed compares wi
 `HEAD^`, and one that runs only some tests should not fail on what fails there too, or a break it
 missed is blamed on every later turn near it.
 
+A turn can be most of a run (12-16, 64 seats for an hour: the first one ended after 17 to 39 minutes),
+and nobody gets anything of it before it ends. With `--merge-on commit` a commit the seat makes during
+its turn is merged then, through the same check (its line in the record has `commit`): the seat says
+with git which piece is whole. The end of the turn merges the rest, and says what did not go in. The
+opening says so in the same place it says when a seat's work is merged.
+
 At the end, a seat's last turn that ended by itself is merged like any other. One the end of the run
 cut short is half done: with `--merge-check` it goes the same way, as the check says whether it may;
 without, it is committed in its copy but not merged. Then `--hand-in-check` runs on the shared folder.
@@ -246,7 +252,7 @@ with `index.ts` holding their defaults, the run record and the environment a sea
 | `protocol.ts` | `--message-schema` | Board |
 | `information.ts` | `--probe` | Team |
 | `standing.ts` | `--claims standing` | Stop (and Activation for standing seats) |
-| `workspaces.ts` | `--workspaces`, `--merge-check`, `--hand-in-check` | Workspace |
+| `workspaces.ts` | `--workspaces`, `--merge-check`, `--hand-in-check`, `--merge-on` | Workspace |
 
 ## Rules for adding an option
 

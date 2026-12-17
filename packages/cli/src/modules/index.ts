@@ -10,7 +10,8 @@
  *   topology     --topology                                      all              topology.ts
  *   protocol     --message-schema                                free             protocol.ts
  *   information  --probe, --probe-every                          none             information.ts
- *   workspace    --workspaces, --merge-check, --hand-in-check    shared           workspaces.ts
+ *   workspace    --workspaces, --merge-check, --hand-in-check,   shared           workspaces.ts
+ *                --merge-on
  *
  * See docs/harness-modules.md for what each slot is for and what an experiment changes in it.
  */
@@ -57,7 +58,7 @@ export function describeModules(modules: HarnessModules): Record<string, unknown
     topology: modules.topology.kind === "islands" ? `islands:${modules.topology.count}` : "all",
     protocol: modules.messageSchema,
     information: modules.probe ? { probe: modules.probe.command, every_ms: modules.probe.everyMs } : null,
-    ...(modules.workspaces?.kind === "own" ? { workspace: { kind: "own", merge_check: modules.workspaces.mergeCheck, ...(modules.workspaces.handInCheck ? { hand_in_check: modules.workspaces.handInCheck } : {}) } } : {}),
+    ...(modules.workspaces?.kind === "own" ? { workspace: { kind: "own", merge_check: modules.workspaces.mergeCheck, ...(modules.workspaces.handInCheck ? { hand_in_check: modules.workspaces.handInCheck } : {}), ...(modules.workspaces.mergeOn ? { merge_on: modules.workspaces.mergeOn } : {}) } } : {}),
   };
 }
 

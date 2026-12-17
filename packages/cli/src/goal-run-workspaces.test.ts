@@ -35,7 +35,7 @@ afterEach(async () => {
  * Two Codex seats with own workspaces against a fake Docker whose checks' container runs its git on this machine. `turn` is
  * what a seat's turn does in its copy; `parks` says whether that turn lasts until the run ends (and is cut short by it).
  */
-async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false, checks: [merge?: string, handIn?: string] = []) {
+async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false, checks: [merge?: string, handIn?: string, on?: string] = []) {
   const out = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-"));
   const workspace = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-ws-"));
   cleanup.push(out, workspace, `${workspace}.seats`);
@@ -99,9 +99,9 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
     roomId: ROOM, inviteToken: "rit_invite", goal: "Find and fix the bugs.", goalSequence: 1, until: UNTIL, baseUrl: "http://127.0.0.1:3117", out, checkEveryMs: 60_000, quietChecks: true, modules,
     codeProvenance: { clientCommit: "c".repeat(40), runnerCommit: "c".repeat(40), sourceWorktreeDirty: false, packageVersion: "0.1.17", packageManifestSha256: "1".repeat(64), entrySha256: "2".repeat(64), codeTreeSha256: "3".repeat(64) },
     ...FLAGS,
-  }, { docker, now: () => new Date(AT), sleep: async () => undefined, snapshot: null, stderr: () => undefined }).then(() => null, (error: unknown) => error);
+  }, { docker, now: () => new Date(AT), sleep: () => new Promise((resolve) => setTimeout(resolve, 1)), snapshot: null, stderr: () => undefined }).then(() => null, (error: unknown) => error);
   if (ran !== null) return { workspace, seats, calls, merges: [], told: [], modules, error: ran };
-  const merges = (await readFile(join(out, "merges.ndjson"), "utf8")).split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { seat: string; turn: number; outcome: string; total_ms: number });
+  const merges = (await readFile(join(out, "merges.ndjson"), "utf8")).split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { seat: string; turn: number; outcome: string; total_ms: number; commit?: true });
   const told = requests.filter((request) => request.includes("/owner-messages")).map((request) => (JSON.parse(request)[3] as { content: string; as: string }));
   return { workspace, seats, calls, merges, told, modules, error: null };
 }
@@ -172,5 +172,18 @@ describe("goal run --workspaces own", () => {
       return false;
     }, [`while [ ! -e '${flags}/both' ]; do sleep 0.02; done`]);
     expect(merges.slice(0, 2).map((merge) => merge.outcome)).toEqual(["merged", "merged"]);
+  }, 30_000);
+
+  it("with --merge-on commit, merges what a seat commits while its turn still runs", async () => {
+    // codex-2 commits a piece and waits, in its first turn, until that piece is in the team's workspace; then the end cuts its turn short.
+    const { merges } = await ownRun(async (name, copy) => {
+      if (name === "codex-1") return;
+      await writeFile(join(copy, "piece.txt"), "whole\n");
+      git(copy, "add", "-A");
+      git(copy, "commit", "-q", "-m", "piece");
+      const team = copy.replace(/\.seats\/.*$/u, "");
+      while (!git(team, "ls-files").includes("piece.txt")) await new Promise((resolve) => setTimeout(resolve, 20));
+    }, (name) => name === "codex-2", () => false, [undefined, undefined, "commit"]);
+    expect(merges.filter((merge) => merge.seat === "codex-2").map((merge) => [merge.turn, merge.outcome, merge.commit ?? false])).toEqual([[1, "merged", true], [1, "cut", false]]);
   }, 30_000);
 });

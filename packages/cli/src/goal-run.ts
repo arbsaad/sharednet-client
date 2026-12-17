@@ -9,7 +9,7 @@ import { ACTIVITY_HELP, TASK_BOARD_HELP, TASK_JUDGE_HELP, keepsBoard, renderActi
 import { ClaimBoard, QUIET_MS, restingNote, standingRule, type Claims } from "./modules/standing.ts";
 import { seatLabel } from "./modules/team.ts";
 import { reachable, topologyHelp } from "./modules/topology.ts";
-import { SeatWorkspaces, workspacesRule, type Merge } from "./modules/workspaces.ts";
+import { COMMITS_EVERY_MS, SeatWorkspaces, workspacesRule, type Merge } from "./modules/workspaces.ts";
 import { TASK_HELP, MENTION_HELP, TASK_PROFILE, TASK_HOOK, TASK_HOOK_SETTINGS } from "./task-guard.ts";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -1307,7 +1307,7 @@ export async function runGoal(
   const merging = new Set<Promise<void>>();
   /** Each seat's last state is kept as refs/seats/<seat>: its layer may go. */
   let layersKept = false;
-  /** A turn's merge, in the record; one that did not go in is said to its seat by name, so it hears it even while its DONE stands. */
+  /** A merge, in the record; one that did not go in is said to its seat by name, so it hears it even while its DONE stands. */
   const merged = async (seat: SeatRecord | null, merge: Merge, tell: boolean) => {
     await appendFile(join(input.out, "merges.ndjson"), `${JSON.stringify({ at: dependencies.now().toISOString(), ...merge })}\n`);
     const told = tell ? SeatWorkspaces.told(merge, ownWorkspaces?.mergeCheck ?? null) : null;
@@ -1316,6 +1316,15 @@ export async function runGoal(
       await client.request("POST", `/rooms/${encodeURIComponent(input.roomId)}/owner-messages`, apiKey, { content: told, as: "runner" });
     } catch (error) {
       log(`goal: ${merge.seat}'s unmerged turn was not said in the Room (${error instanceof CliError ? error.code : "error"})\n`);
+    }
+  };
+
+  /** --merge-on commit: what seats commit while their turns run, merged then. One that does not go in is said when its turn ends. */
+  const mergeCommits = async () => {
+    while (!ended) {
+      for (let waited = 0; waited < COMMITS_EVERY_MS && !ended; waited += 1_000) await sleep(1_000);
+      const running = records.filter((seat) => busy.has(seat.name)).map((seat) => ({ seat: seat.name, turn: seat.turns }));
+      if (!ended && running.length) for (const merge of await seatWorkspaces!.giveCommitted(running)) await merged(null, merge, false);
     }
   };
 
@@ -1789,6 +1798,9 @@ export async function runGoal(
         log(`goal: ${seat.name} stopped (${error instanceof Error ? error.message : "error"})\n`);
       }).finally(() => upAgain(seat)),
     );
+    const committing = (ownWorkspaces?.mergeOn === "commit" ? mergeCommits() : Promise.resolve()).catch((error: unknown) => {
+      log(`goal: seats' commits are merged only as their turns end from here on (${error instanceof Error ? error.message : "error"})\n`);
+    });
     const probing = probeLoop().catch((error: unknown) => {
       log(`goal: the probe stopped (${error instanceof Error ? error.message : "error"})\n`);
     });
@@ -1847,6 +1859,7 @@ export async function runGoal(
     await Promise.all(seats);
     await probing;
     await tabling;
+    await committing;
     if (seatWorkspaces) {
       // A last turn that ended by itself is merged like any other. Then those the end cut short: half done, so only with a merge
       // check to say which may go in. Then each seat's last state is kept as refs/seats/<seat>, and the hand-in check is run.
