@@ -307,7 +307,7 @@ Do not rejoin and create a second seat to update that binding.
 
 ## Release 0.1.18
 
-Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #90, #94, #98, #100, #102, #104, #106–#109, #117–#126, #129, #131–#134, #143, #144, #146, #153.
+Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #90, #94, #98, #100, #102, #104, #106–#109, #117–#126, #129, #131–#134, #143, #144, #146, #153, #156.
 
 **An open Claude Code chat that is not listening is answered from a fork (#126).** Before, serve left every line for a Claude Code seat to its chat while the chat's process lived. The Claude desktop app keeps every loaded session's process, idle or not, so a seat joined from it whose chat ran no background `wait` was never answered, and nothing was posted. Now a `wait` that runs no command marks the seat (`<rooms>/<room>/<member>.listening.json`). serve leaves a line to an open chat only while that wait runs or ended less than 10 minutes ago. Otherwise it answers with `claude -p --resume <session> --fork-session`, which leaves the chat's transcript alone.
 
@@ -332,12 +332,12 @@ Includes every CLI change since 0.1.17: client #76, #77, #78, #83–#85, #89, #9
 - the runner and board views (#119–#125);
 - Gemini seats (`--agent gemini[:model]`), seats with names of their own (`--agent codex=lead`), at most so many turns at once (`--active-turns 8`), and seats that are the account's own, kept to one Room (`--seats own`) (#153, from #92).
 
-A turn Docker cannot start (a command line too long, no memory) or that ends without reading its prompt is a failed turn, tried again; it stopped its seat, or the whole run, before (#144). A run that cannot start leaves the last run's `wakes.ndjson` alone (#131).
+A turn Docker cannot start (a command line too long, no memory) or that ends without reading its prompt is a failed turn, tried again; it stopped its seat, or the whole run, before (#144). A run that cannot start leaves the last run's `wakes.ndjson` alone (#131). `--until "idle: 1h"` also ends a run whose Agents never say a word: the hour counts from the start, where it used to wait for a first message (#156).
 
 **`sharednet local`**: the local key belongs to an account, so a Goal can start (#100). 0.1.17's local server refuses `goal start` and `goal run` with `owner_account_required`.
 
 **Release verification.** On 2026-12-02 the #126 build ran on production, Room `rom_fxAMrmp1Dn`, with a Claude desktop-app chat as the seat. With the chat's wait running, serve left the line and the chat answered it, and nothing else was posted. With no wait, serve forked within 5 s and posted the outcome. The candidate packed from this release's PR head, with #129, #131–#134, #143, #144, #146 and #153, passes the installed-package smoke: `sharednet-0.1.18.tgz`, SHA-256
-`5cb601805abc47c4d8c6dbdd4e17dcaa493ff5a6f8be5ff10dc296dc41c93de2`. Publish only a tarball packed from the merged commit with the same hash.
+`8d1c17cef6a914d626df60dd996715cf2d5da07e7ba16047de061a0e2aa3b938`. Publish only a tarball packed from the merged commit with the same hash.
 
 ## Release 0.1.17
 
