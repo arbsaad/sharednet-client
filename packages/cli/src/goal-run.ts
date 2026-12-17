@@ -1303,17 +1303,19 @@ export async function runGoal(
     : null;
   /** Seats whose last turn the end of the run cut short: what it left is kept, not merged. */
   const cutShort = new Set<string>();
+  /** Turns being merged. */
+  const merging = new Set<Promise<void>>();
   /** Each seat's last state is kept as refs/seats/<seat>: its layer may go. */
   let layersKept = false;
   /** A turn's merge, in the record; one that did not go in is said to its seat by name, so it hears it even while its DONE stands. */
-  const merged = async (seat: SeatRecord, merge: Merge, tell: boolean) => {
+  const merged = async (seat: SeatRecord | null, merge: Merge, tell: boolean) => {
     await appendFile(join(input.out, "merges.ndjson"), `${JSON.stringify({ at: dependencies.now().toISOString(), ...merge })}\n`);
     const told = tell ? SeatWorkspaces.told(merge, ownWorkspaces?.mergeCheck ?? null) : null;
     if (!told) return;
     try {
       await client.request("POST", `/rooms/${encodeURIComponent(input.roomId)}/owner-messages`, apiKey, { content: told, as: "runner" });
     } catch (error) {
-      log(`goal: ${seat.name}'s unmerged turn was not said in the Room (${error instanceof CliError ? error.code : "error"})\n`);
+      log(`goal: ${merge.seat}'s unmerged turn was not said in the Room (${error instanceof CliError ? error.code : "error"})\n`);
     }
   };
 
@@ -1689,7 +1691,17 @@ export async function runGoal(
           if (board) idleSince = dependencies.now().getTime();
         });
         if (cut) cutShort.add(seat.name);
-        if (seatWorkspaces && !ended) await merged(seat, await seatWorkspaces.give(seat.name, seat.turns), true);
+        // Not waited for: the seat's next turn may start while this one is being checked. One that fails here is given again at the end.
+        if (seatWorkspaces && !ended) {
+          const giving: Promise<void> = seatWorkspaces.give(seat.name, seat.turns).then((merge) => merged(seat, merge, true))
+            .catch((error: unknown) => log(`goal: ${seat.name}'s turn was not merged (${error instanceof Error ? error.message : "error"})\n`))
+            .finally(() => {
+              merging.delete(giving);
+              // The seat may just have been told of it: the team is quiet from here on, not from when the turn ended.
+              if (board) idleSince = dependencies.now().getTime();
+            });
+          merging.add(giving);
+        }
         // A wake is acknowledged when its turn has happened: a failed turn keeps it, with its prompt, for the next try.
         if (!failed && wake?.wake_id) await exec(seat, ["sharednet", "ack", wake.wake_id, "--json"]);
         if (taken) {
@@ -1815,7 +1827,7 @@ export async function runGoal(
         ...(messageRouting === "mentions-only" || messageRouting === "board" || messageRouting === "view" ? { feedbackToClaimant: true } : {}),
         // Every seat that joined has to stand by the claim; a seat that never joined cannot say it.
         ...(saidBy === "all" ? { claimsByAll: records.flatMap((seat) => (seat.member_id ? [seat.member_id] : [])) } : {}),
-        ...(board ? { standing: { board, quiet: () => busy.size === 0 && dependencies.now().getTime() - idleSince >= QUIET_MS } } : {}),
+        ...(board ? { standing: { board, quiet: () => busy.size === 0 && merging.size === 0 && dependencies.now().getTime() - idleSince >= QUIET_MS } } : {}),
       },
       {
         now: dependencies.now,
@@ -1836,10 +1848,16 @@ export async function runGoal(
     await probing;
     await tabling;
     if (seatWorkspaces) {
-      // A last turn that ended by itself is merged like any other; one the end cut short is half done, and is only kept.
-      // Then each seat's last state is kept as refs/seats/<seat>.
-      for (const seat of records) await merged(seat, cutShort.has(seat.name) ? await seatWorkspaces.keep(seat.name, seat.turns) : await seatWorkspaces.give(seat.name, seat.turns), false);
+      // A last turn that ended by itself is merged like any other. Then those the end cut short: half done, so only with a merge
+      // check to say which may go in. Then each seat's last state is kept as refs/seats/<seat>, and the hand-in check is run.
+      const last = (cut: boolean) => Promise.all(records.filter((seat) => cutShort.has(seat.name) === cut).map(async (seat) =>
+        merged(seat, cut && !ownWorkspaces?.mergeCheck ? await seatWorkspaces.keep(seat.name, seat.turns) : await seatWorkspaces.give(seat.name, seat.turns, cut), false)));
+      await Promise.all(merging);
+      await seatWorkspaces.unlock(records.map((seat) => seat.name));
+      await last(false);
+      await last(true);
       await seatWorkspaces.finish(records.map((seat) => seat.name));
+      if (ownWorkspaces?.handInCheck) for (const merge of await seatWorkspaces.handIn(ownWorkspaces.handInCheck)) await merged(null, merge, false);
       layersKept = true;
       await docker(["stop", "--time", "5", checks]);
     }
