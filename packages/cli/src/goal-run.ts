@@ -1305,6 +1305,10 @@ export async function runGoal(
   const cutShort = new Set<string>();
   /** Turns being merged. */
   const merging = new Set<Promise<void>>();
+  const nowMerging = (work: Promise<void>) => {
+    const tracked: Promise<void> = work.finally(() => merging.delete(tracked));
+    merging.add(tracked);
+  };
   /** Each seat's last state is kept as refs/seats/<seat>: its layer may go. */
   let layersKept = false;
   /** A merge, in the record; one that did not go in is said to its seat by name, so it hears it even while its DONE stands. */
@@ -1324,7 +1328,10 @@ export async function runGoal(
     while (!ended) {
       for (let waited = 0; waited < COMMITS_EVERY_MS && !ended; waited += 1_000) await sleep(1_000);
       const running = records.filter((seat) => busy.has(seat.name)).map((seat) => ({ seat: seat.name, turn: seat.turns }));
-      if (!ended && running.length) for (const merge of await seatWorkspaces!.giveCommitted(running)) await merged(null, merge, false);
+      // Not waited for: what is committed while these are checked is in the next batch.
+      if (!ended && running.length) nowMerging(seatWorkspaces!.giveCommitted(running).then(async (merges) => {
+        for (const merge of merges) await merged(null, merge, false);
+      }).catch((error: unknown) => log(`goal: seats' commits were not merged before their turns ended (${error instanceof Error ? error.message : "error"})\n`)));
     }
   };
 
@@ -1702,14 +1709,12 @@ export async function runGoal(
         if (cut) cutShort.add(seat.name);
         // Not waited for: the seat's next turn may start while this one is being checked. One that fails here is given again at the end.
         if (seatWorkspaces && !ended) {
-          const giving: Promise<void> = seatWorkspaces.give(seat.name, seat.turns).then((merge) => merged(seat, merge, true))
+          nowMerging(seatWorkspaces.give(seat.name, seat.turns).then((merge) => merged(seat, merge, true))
             .catch((error: unknown) => log(`goal: ${seat.name}'s turn was not merged (${error instanceof Error ? error.message : "error"})\n`))
             .finally(() => {
-              merging.delete(giving);
               // The seat may just have been told of it: the team is quiet from here on, not from when the turn ended.
               if (board) idleSince = dependencies.now().getTime();
-            });
-          merging.add(giving);
+            }));
         }
         // A wake is acknowledged when its turn has happened: a failed turn keeps it, with its prompt, for the next try.
         if (!failed && wake?.wake_id) await exec(seat, ["sharednet", "ack", wake.wake_id, "--json"]);
@@ -1798,9 +1803,7 @@ export async function runGoal(
         log(`goal: ${seat.name} stopped (${error instanceof Error ? error.message : "error"})\n`);
       }).finally(() => upAgain(seat)),
     );
-    const committing = (ownWorkspaces?.mergeOn === "commit" ? mergeCommits() : Promise.resolve()).catch((error: unknown) => {
-      log(`goal: seats' commits are merged only as their turns end from here on (${error instanceof Error ? error.message : "error"})\n`);
-    });
+    const committing = ownWorkspaces?.mergeOn === "commit" ? mergeCommits() : null;
     const probing = probeLoop().catch((error: unknown) => {
       log(`goal: the probe stopped (${error instanceof Error ? error.message : "error"})\n`);
     });

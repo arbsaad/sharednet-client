@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { execFile, execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -185,5 +185,22 @@ describe("goal run --workspaces own", () => {
       while (!git(team, "ls-files").includes("piece.txt")) await new Promise((resolve) => setTimeout(resolve, 20));
     }, (name) => name === "codex-2", () => false, [undefined, undefined, "commit"]);
     expect(merges.filter((merge) => merge.seat === "codex-2").map((merge) => [merge.turn, merge.outcome, merge.commit ?? false])).toEqual([[1, "merged", true], [1, "cut", false]]);
+  }, 30_000);
+
+  it("with --merge-on commit, looks for new commits while earlier ones are still being checked", async () => {
+    const flags = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-flags-"));
+    cleanup.push(flags);
+    const { merges } = await ownRun(async (name, copy) => {
+      if (name === "codex-1") return;
+      await writeFile(join(copy, "piece.txt"), "whole\n");
+      git(copy, "add", "-A");
+      git(copy, "commit", "-q", "-m", "piece");
+      while (!existsSync(join(flags, "again"))) await new Promise((resolve) => setTimeout(resolve, 20));
+    }, () => false, (args) => {
+      // The check of the first commit passes only once the runner has looked again.
+      if (args.at(-1)?.includes("rev-parse -q --verify HEAD || echo none") && existsSync(join(flags, "checking"))) writeFileSync(join(flags, "again"), "");
+      return false;
+    }, [`touch '${flags}/checking'; while [ ! -e '${flags}/again' ]; do sleep 0.02; done`, undefined, "commit"]);
+    expect(merges.find((merge) => merge.commit)).toMatchObject({ seat: "codex-2", outcome: "merged" });
   }, 30_000);
 });

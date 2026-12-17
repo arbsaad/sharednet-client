@@ -351,8 +351,10 @@ describe("--workspaces own", () => {
   });
 
   it("with --merge-on commit, merges what a seat committed while its turn runs, once, and not what it has not committed", async () => {
-    const { main, workspaces } = await team("test ! -e broken");
-    const running = [{ seat: "a", turn: 1 }, { seat: "b", turn: 1 }];
+    const { main, workspaces } = await team("test ! -e broken", ["new", "a", "b"]);
+    // One seat is on a branch with no commit yet: nothing of it to merge, and the others' are still their own.
+    git(workspaces.copy("new"), "checkout", "-q", "--orphan", "empty");
+    const running = [{ seat: "new", turn: 1 }, { seat: "a", turn: 1 }, { seat: "b", turn: 1 }];
     const asked = async () => (await workspaces.giveCommitted(running)).map((merge) => [merge.seat, merge.outcome, merge.commit]);
     for (const seat of ["a", "b"]) await workspaces.takeIn(seat);
     expect(await asked()).toEqual([]);
@@ -408,7 +410,7 @@ describe("--workspaces own", () => {
     expect(() => parseWorkspaces("own", undefined, undefined, "save")).toThrow("--merge-on must be turn or commit");
     expect(() => parseWorkspaces(undefined, undefined, undefined, "commit")).toThrow("add --workspaces own");
     expect(workspacesRule(parseWorkspaces("own", undefined))).toContain("when it ends, what you changed is committed and merged into the team's, and the others");
-    expect(workspacesRule(parseWorkspaces("own", undefined, undefined, "commit"))).toContain("what you commit is merged into the team's at once, and when the turn ends");
+    expect(workspacesRule(parseWorkspaces("own", undefined, undefined, "commit"))).toMatch(/what you commit is merged into the team's at once, so .* never amend or rebase it; when the turn ends/u);
     expect(workspacesRule(parseWorkspaces(undefined, undefined))).toBeNull();
     expect(workspacesRule(parseWorkspaces("own", "make check"))).toContain("after which `make check` fails");
   });

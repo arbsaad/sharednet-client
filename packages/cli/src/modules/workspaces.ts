@@ -57,7 +57,7 @@ export const COMMITS_EVERY_MS = 10_000;
 /** What the opening says, so a seat knows where its changes go and when the others' come in. */
 export function workspacesRule(workspaces: Workspaces): string | null {
   if (workspaces.kind !== "own") return null;
-  return `Your /workspace is your own copy of the team's. When a turn of yours starts, what the others have merged since is merged into it; ${workspaces.mergeOn === "commit" ? "what you commit is merged into the team's at once, and when the turn ends, the rest is committed and merged too" : "when it ends, what you changed is committed and merged into the team's"}, and the others get it at their next turn. A merge that conflicts${workspaces.mergeCheck ? ` or after which \`${workspaces.mergeCheck}\` fails` : ""} is undone and told to you alone. \`git log\` shows what has been merged, turn by turn.`;
+  return `Your /workspace is your own copy of the team's. When a turn of yours starts, what the others have merged since is merged into it; ${workspaces.mergeOn === "commit" ? "what you commit is merged into the team's at once, so add to a commit with another one and never amend or rebase it; when the turn ends, the rest is committed and merged too" : "when it ends, what you changed is committed and merged into the team's"}, and the others get it at their next turn. A merge that conflicts${workspaces.mergeCheck ? ` or after which \`${workspaces.mergeCheck}\` fails` : ""} is undone and told to you alone. \`git log\` shows what has been merged, turn by turn.`;
 }
 
 /** Where main's last good state is kept: what has merged (and passed the check). A copy takes in this, not main's HEAD mid-merge. */
@@ -169,7 +169,7 @@ export class SeatWorkspaces {
 
   /** `--merge-on commit`: of the seats whose turns run, those that committed since the turn started or they were last asked; their commits merged into main. */
   async giveCommitted(running: ReadonlyArray<{ seat: string; turn: number }>): Promise<Merge[]> {
-    const asked = this.options.now(), heads = lines((await this.sh(running.map(({ seat }) => `git -C ${quote(this.copy(seat))} rev-parse HEAD || echo none`).join("; "))).stdout);
+    const asked = this.options.now(), heads = lines((await this.sh(running.map(({ seat }) => `git -C ${quote(this.copy(seat))} rev-parse -q --verify HEAD || echo none`).join("; "))).stdout);
     const committed = running.map((turn, at) => ({ ...turn, head: heads[at] })).filter(({ seat, head }) => head && head !== "none" && head !== this.given.get(seat));
     return Promise.all(committed.map(({ seat, turn, head }) => {
       this.given.set(seat, head!);
