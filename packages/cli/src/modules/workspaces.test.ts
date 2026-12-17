@@ -153,6 +153,27 @@ describe("--workspaces own", () => {
     expect((await workspaces.give("a", 2)).outcome).toBe("merged");
   });
 
+  it("merges a finished turn whose seat has moved its HEAD away since", async () => {
+    const { main, workspaces } = await team("sleep 0.3");
+    for (const seat of ["a", "b"]) await writeFile(join(workspaces.copy(seat), `${seat}.txt`), "done\n");
+    const first = workspaces.give("a", 1), waits = workspaces.give("b", 1);
+    expect(await workspaces.takeIn("b")).toBeNull();
+    git(workspaces.copy("b"), "checkout", "-q", "baseline");
+    expect((await Promise.all([first, waits])).map((merge) => merge.outcome)).toEqual(["merged", "merged"]);
+    expect(git(main, "ls-files").split("\n")).toEqual(expect.arrayContaining(["a.txt", "b.txt"]));
+  });
+
+  it("neither merges nor checks a turn that only took in what the others did", async () => {
+    const { workspaces } = await team("sleep 0.3");
+    for (const seat of ["a", "b"]) await writeFile(join(workspaces.copy(seat), `${seat}.txt`), "done\n");
+    await workspaces.give("a", 1);
+    const merging = workspaces.give("b", 1);
+    await workspaces.takeIn("b");
+    const idle = workspaces.give("b", 2);
+    expect(await merging).toMatchObject({ outcome: "merged", files: ["b.txt"] });
+    expect(await idle).toMatchObject({ outcome: "nothing", check_ms: 0 });
+  });
+
   it("merges every turn when turns end together", async () => {
     const { main, workspaces } = await team();
     await writeFile(join(workspaces.copy("a"), "a.txt"), "a\n");
@@ -283,8 +304,50 @@ describe("--workspaces own", () => {
       const log = await mkdtemp(join(tmpdir(), "sharednet-workspaces-log-"));
       cleanup.push(log);
       await workspaces.handIn(`echo "\${SHAREDNET_SEARCHING:-whole}" >> '${log}/runs'; test ! -e bad`);
-      expect((await readFile(join(log, "runs"), "utf8")).trim().split("\n")).toEqual(["whole", "1", "1", "1", "whole"]);
+      expect((await readFile(join(log, "runs"), "utf8")).trim().split("\n")).toEqual(["whole", "1", "1", "1", "1", "1", "whole"]);
     });
+
+    it("keeps what an early merge broke and a later one mended, and undoes only what breaks the end", async () => {
+      const { main, workspaces } = await merged({ "1.txt": "1" }, { "bad": "x", "2.txt": "2" }, { "3.txt": "3" }, { "mended": "x" }, { "5.txt": "5" }, { "6.txt": "6" }, { "worse": "x" });
+      expect(said(await workspaces.handIn("test ! -e worse && { test ! -e bad || test -e mended; }"))).toEqual([["a", 7, "undone"], ["runner", 0, "handed_in"]]);
+      expect(git(main, "ls-files").split("\n").filter((file) => /^\d\.txt/u.test(file))).toEqual(["1.txt", "2.txt", "3.txt", "5.txt", "6.txt"]);
+    });
+
+    it("undoes nothing for a failure that does not repeat", async () => {
+      const { main, workspaces, head } = await merged({ "1.txt": "1" }, { "2.txt": "2" });
+      expect(said(await workspaces.handIn(`test -e '${main}/../once' || { touch '${main}/../once'; false; }`))).toEqual([["runner", 0, "handed_in"]]);
+      expect(git(main, "rev-parse", "HEAD").trim()).toBe(head);
+    });
+
+    it("puts a merge back over a file the check left where that merge has its own", async () => {
+      const { main, workspaces, head } = await merged({ "1.txt": "1" }, { "bad": "x" }, { "report.xml": "committed by a seat" }, { "4.txt": "4" });
+      expect(said(await workspaces.handIn("test ! -e bad || { git ls-files --error-unmatch report.xml || echo of the check > report.xml; false; }"))).toEqual([["b", 2, "undone"], ["runner", 0, "handed_in"]]);
+      expect(await readFile(join(main, "report.xml"), "utf8")).toBe("committed by a seat");
+      expect(git(main, "rev-parse", "refs/sharednet/ended").trim()).toBe(head);
+    });
+
+    it("leaves main as the run ended when git cannot put a merge back", async () => {
+      const broken: Shell = (script) => sh(script.includes("'cherry-pick' '-m'") ? `${script.replaceAll("'1'", "'9'")}` : script);
+      const { main, workspaces, head } = await merged({ "1.txt": "1" }, { "bad": "x" }, { "3.txt": "3" }, { "4.txt": "4" });
+      (workspaces as unknown as { sh: Shell }).sh = broken;
+      expect(said(await workspaces.handIn("test ! -e bad"))).toEqual([["runner", 0, "refused"]]);
+      expect(git(main, "rev-parse", "HEAD").trim()).toBe(head);
+      expect(git(main, "status", "--porcelain")).toBe("");
+      await expect(access(join(main, ".git", "sequencer"))).rejects.toThrow();
+    });
+  });
+
+  it("commits a last turn whose seat was stopped while its own git held the lock", async () => {
+    const { main, workspaces } = await team("true");
+    for (const seat of ["a", "b"]) {
+      await writeFile(join(workspaces.copy(seat), `${seat}.txt`), "half\n");
+      await writeFile(join(workspaces.copy(seat), ".git", "index.lock"), "");
+    }
+    await workspaces.unlock(["a", "b"]);
+    expect((await workspaces.give("a", 1, true)).files).toEqual(["a.txt"]);
+    await workspaces.keep("b", 1);
+    await workspaces.finish(["a", "b"]);
+    expect(git(main, "show", "refs/seats/b:b.txt")).toBe("half\n");
   });
 
   it("keeps a turn cut short in its seat's copy without merging it", async () => {

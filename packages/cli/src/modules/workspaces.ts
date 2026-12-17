@@ -209,15 +209,26 @@ export class SeatWorkspaces {
   /** The commit merged into main; `output` is the merge commit, or git's words when there is none. */
   private async merge({ seat, turn, commit }: Offer): Promise<Pick<Merge, "outcome" | "files" | "output">> {
     const main = this.paths.main;
-    const fetched = await this.git(main, ["fetch", "-q", this.copy(seat), "HEAD"]);
+    // The commit itself: the seat may have gone on, and its HEAD be elsewhere. Only protocol 2 gives out a commit no ref names.
+    const fetched = await this.git(main, ["-c", "protocol.version=2", "fetch", "-q", this.copy(seat), commit]);
     if (fetched.code !== 0) return { outcome: "refused", files: [], output: tail(fetched) };
     if ((await this.git(main, ["merge-base", "--is-ancestor", commit, "HEAD"])).code === 0) return { outcome: "nothing", files: [], output: "" };
-    const files = lines((await this.git(main, ["diff", "--name-only", `HEAD...${commit}`])).stdout);
     const merged = await this.git(main, ["merge", "--no-ff", "--no-edit", "-m", `${seat}: turn ${turn}`, commit], seat);
-    if (merged.code === 0) return { outcome: "merged", files, output: await this.head(main) };
+    if (merged.code === 0) {
+      const files = lines((await this.git(main, ["diff", "--name-only", "HEAD^1", "HEAD"])).stdout);
+      if (files.length) return { outcome: "merged", files, output: await this.head(main) };
+      // A turn that only took in what the others did brings nothing: no merge, and nothing to check.
+      await this.git(main, ["reset", "-q", "--hard", "HEAD^1"]);
+      return { outcome: "nothing", files, output: "" };
+    }
     const conflicts = await this.conflicted(main);
     await this.git(main, ["merge", "--abort"]);
-    return { outcome: conflicts.length ? "conflict" : "refused", files: conflicts.length ? conflicts : files, output: tail(merged) };
+    return { outcome: conflicts.length ? "conflict" : "refused", files: conflicts, output: tail(merged) };
+  }
+
+  /** Once no seat runs any more: a git command killed with its seat leaves its lock, and with it there nothing of the seat's work can be committed. */
+  async unlock(seats: readonly string[]): Promise<void> {
+    await this.sh(`rm -f ${seats.map((seat) => quote(`${this.copy(seat)}/.git/index.lock`)).join(" ")}`);
   }
 
   /** A turn the end of the run cut short: half done, so committed in the seat's copy (and kept with it) but not merged. */
@@ -240,18 +251,20 @@ export class SeatWorkspaces {
   }
 
   /**
-   * When the run ends and nothing waits: `check` on main. When it fails, the merge it first fails after is found by halving and
-   * taken out, with those after it that build on it and cannot stand without it (`undone`), and main is checked again, until it
-   * passes (`handed_in`); main as the run ended stays refs/sharednet/ended. A check that fails on main as the run started says
-   * nothing about the merges, and undoes none (`never_passed`). While halving, the check runs with SHAREDNET_SEARCHING=1: it may
-   * then look only at what failed when it last ran without.
+   * When the run ends and nothing waits: `check` on main. When it fails, the last merge it fails after and did not before is taken
+   * out, with those after it that build on it and cannot stand without it (`undone`), and main is checked again, until it passes
+   * (`handed_in`); main as the run ended stays refs/sharednet/ended. A check that fails on main as the run started says nothing about
+   * the merges, and undoes none (`never_passed`). Work is undone on a failure that repeats: a check that
+   * fails is run once more. That run and those that look for the merge have SHAREDNET_SEARCHING=1: they may look only at what failed
+   * when it last ran without.
    */
   async handIn(check: string): Promise<Merge[]> {
     const main = this.paths.main, said: Merge[] = [];
     const line = async (from: string) => lines((await this.git(main, ["rev-list", "--first-parent", "--reverse", `${from}..HEAD`])).stdout);
     const passes = async (commit: string, searching: boolean) => {
       await this.git(main, ["reset", "-q", "--hard", commit]);
-      return (await this.sh(`cd ${quote(main)} && ${searching ? "export SHAREDNET_SEARCHING=1 && " : ""}${check}`)).code === 0;
+      const run = async (only: boolean) => (await this.sh(`cd ${quote(main)} && ${only ? "export SHAREDNET_SEARCHING=1 && " : ""}${check}`)).code === 0;
+      return (await run(searching)) || run(true);
     };
     await this.git(main, ["update-ref", ENDED_REF, "HEAD"]);
     for (let from = this.options.now(); ; from = this.options.now()) {
@@ -266,21 +279,34 @@ export class SeatWorkspaces {
         say("never_passed", head);
         break;
       }
-      let good = 0, bad = merges.length - 1;
+      // Back from the end, twice as far each time, to where it passes: what an early merge broke and a later one mended stays.
+      let bad = merges.length - 1, good = bad - 1;
+      for (let back = 2; good > 0 && !(await passes(merges[good]!, true)); back *= 2) {
+        bad = good;
+        good = Math.max(0, good - back);
+      }
       while (bad - good > 1) {
         const at = (good + bad) >> 1;
         if (await passes(merges[at]!, true)) good = at;
         else bad = at;
       }
-      // Main without it: what came after, each merge's own change again, on top of what came before.
+      // Main without it: what came after, each merge's own change again, on top of what came before. By way of where main was, so
+      // that a file the check left where a merge has its own is that merge's, and does not stop git.
+      await this.git(main, ["reset", "-q", "--hard", head]);
       await this.git(main, ["reset", "-q", "--hard", merges[good]!]);
       const gone = [merges[bad]!], after = merges.slice(bad + 1);
       let again = after.length ? await this.git(main, ["cherry-pick", "-m", "1", "--keep-redundant-commits", ...after]) : null;
-      while (again && again.code !== 0) {
-        const stuck = await this.head(main, "CHERRY_PICK_HEAD");
-        if (!stuck) throw localError("workspace_failed", `The merges after an undone one could not be put back: ${tail(again)}`);
+      let stuck = "";
+      while (again && again.code !== 0 && (stuck = await this.head(main, "CHERRY_PICK_HEAD"))) {
         gone.push(stuck);
         again = await this.git(main, ["cherry-pick", "--skip"]);
+      }
+      // Git would not even try: main stays as the run ended.
+      if (again && again.code !== 0) {
+        await this.git(main, ["cherry-pick", "--quit"]);
+        await this.git(main, ["reset", "-q", "--hard", ENDED_REF]);
+        say("refused", tail(again));
+        break;
       }
       for (const commit of gone) say("undone", commit === merges[bad] ? commit : `${commit} builds on ${merges[bad]}`, this.merges.get(commit));
       const stays = after.filter((commit) => !gone.includes(commit));

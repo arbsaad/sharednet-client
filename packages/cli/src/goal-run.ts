@@ -1695,7 +1695,11 @@ export async function runGoal(
         if (seatWorkspaces && !ended) {
           const giving: Promise<void> = seatWorkspaces.give(seat.name, seat.turns).then((merge) => merged(seat, merge, true))
             .catch((error: unknown) => log(`goal: ${seat.name}'s turn was not merged (${error instanceof Error ? error.message : "error"})\n`))
-            .finally(() => merging.delete(giving));
+            .finally(() => {
+              merging.delete(giving);
+              // The seat may just have been told of it: the team is quiet from here on, not from when the turn ended.
+              if (board) idleSince = dependencies.now().getTime();
+            });
           merging.add(giving);
         }
         // A wake is acknowledged when its turn has happened: a failed turn keeps it, with its prompt, for the next try.
@@ -1845,14 +1849,15 @@ export async function runGoal(
     await tabling;
     if (seatWorkspaces) {
       // A last turn that ended by itself is merged like any other. Then those the end cut short: half done, so only with a merge
-      // check to say which may go in. Then the hand-in check, and each seat's last state is kept as refs/seats/<seat>.
+      // check to say which may go in. Then each seat's last state is kept as refs/seats/<seat>, and the hand-in check is run.
       const last = (cut: boolean) => Promise.all(records.filter((seat) => cutShort.has(seat.name) === cut).map(async (seat) =>
         merged(seat, cut && !ownWorkspaces?.mergeCheck ? await seatWorkspaces.keep(seat.name, seat.turns) : await seatWorkspaces.give(seat.name, seat.turns, cut), false)));
       await Promise.all(merging);
+      await seatWorkspaces.unlock(records.map((seat) => seat.name));
       await last(false);
       await last(true);
-      if (ownWorkspaces?.handInCheck) for (const merge of await seatWorkspaces.handIn(ownWorkspaces.handInCheck)) await merged(null, merge, false);
       await seatWorkspaces.finish(records.map((seat) => seat.name));
+      if (ownWorkspaces?.handInCheck) for (const merge of await seatWorkspaces.handIn(ownWorkspaces.handInCheck)) await merged(null, merge, false);
       layersKept = true;
       await docker(["stop", "--time", "5", checks]);
     }

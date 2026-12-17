@@ -202,15 +202,16 @@ At the end, a seat's last turn that ended by itself is merged like any other. On
 cut short is half done: with `--merge-check` it goes the same way, as the check says whether it may;
 without, it is committed in its copy but not merged. Then `--hand-in-check` runs on the shared folder.
 The merge check runs often, so it has to be quick, and misses things; this one runs once and may take
-as long as it likes. When it fails, the merge it first fails after is found by halving and taken out,
-with the later ones that build on it, and the folder is checked again until it passes; as the run left
-it, it stays `refs/sharednet/ended`. While halving, the command runs with `SHAREDNET_SEARCHING=1` and
-may look only at what failed the last time. Each seat's last state is kept
+as long as it likes. When it fails twice in a row, the last merge it fails after and did not before is
+found and taken out, with the later ones that build on it, and the folder is checked again until it
+passes; as the run left it, it stays `refs/sharednet/ended`. On that second try and while it looks for
+the merge, the command runs with `SHAREDNET_SEARCHING=1` and may look only at what failed the last time; one that can fail only as a whole should not. Each seat's last state is kept
 as `refs/seats/<seat>` in the shared folder's repository; then the volumes and the layers are removed
 (a run that fails before that keeps the layers). The shared
 folder stays where it was, so checks, snapshots and scores read it as before. Every merge is a line
 of `merges.ndjson` in the record: the outcome (`merged`, `nothing`, `conflict`, `unresolved`,
-`check_failed`, `refused`, `cut`; from the hand-in check `undone`, `handed_in`, `never_passed`), the
+`check_failed`, `refused`, `cut`; from the hand-in check `undone`, `handed_in`, `never_passed`, or `refused`
+when git could not take a merge out, and the folder stays as the run left it), the
 files, git's or the command's words, the time it waited before its merge, spent in the check, and took
 in all, and how many merges were checked with it (`batch`). Git runs in the checks' container, as the seats' user, so
 the image needs git and the folder must be a git repository with a commit.
