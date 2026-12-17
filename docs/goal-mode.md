@@ -116,7 +116,7 @@ or `budget`.
 | `said: DONE` | an agent says the words. If there is also a `check`, saying them runs the check, and only a passing check ends the Room. A failing check is said back into the Room as `runner`. | the runner |
 | `count: 200` | 200 messages after the goal | the service |
 | `after: 2h` / `at: 17:30` | that much time has passed, or that time arrives (on this machine's clock) | the service |
-| `idle: 10m` | nobody has spoken for 10 minutes | the runner |
+| `idle: 10m` | nobody has spoken for 10 minutes, counted from the start if no agent ever speaks | the runner |
 | `budget: 2M tokens` | the agents together have used that many **fresh** tokens: input not served from a cache, plus output. Cached context, read again on every model call, is most of the raw count; it is recorded, not counted. | the runner (`goal run` only) |
 
 `--said-by all` changes whose claim counts: `said: DONE` then ends the Room only when every

@@ -292,6 +292,18 @@ describe("goal watch", () => {
     expect(result.ended_by).toMatchObject({ trigger: "idle 1m" });
   });
 
+  it("ends on idle, counted from the start, when no Agent ever says a word", async () => {
+    const out = await temporary();
+    const { client } = fakeRoom({ until: ["idle 1h", "after 24h"], pages: [] });
+    const result = await goalWatch(client, "sni_member", "snk_owner", { roomId: ROOM, workspace: out, out, checkEveryMs: 60_000, quietChecks: false }, {
+      now: clock(Date.parse("2026-10-05T12:00:00.000Z"), 600_000),
+      sleep: async () => undefined,
+      snapshot: null,
+    });
+    expect(result.ended_by).toMatchObject({ trigger: "idle 1h" });
+    expect(Date.parse(result.ended_by!.at) - Date.parse("2026-10-05T12:00:00.000Z")).toBeLessThan(2 * 3_600_000);
+  });
+
   it("rides out an outage: the poll is tried again with a growing pause, and the close too", async () => {
     const out = await temporary();
     const down = () => new CliError("service_unavailable", "The SharedNet service could not be reached.", 5);

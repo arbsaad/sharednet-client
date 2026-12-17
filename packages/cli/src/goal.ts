@@ -360,7 +360,8 @@ export async function goalWatch(
   let messages = 0;
   let checkCount = earlierChecks ?? 0;
   let snapshots = 0;
-  let lastMessageAt: number | null = null;
+  // The runner's start is the first sign of life: Agents that never say a word go quiet from there.
+  let lastMessageAt = Date.parse(runnerStartedAt);
   let lastRoomCheckAt = dependencies.now().getTime();
   const checkState = new Map<string, { passing: boolean; ranAt: number | null }>();
   for (const check of checks) checkState.set(check.label, { passing: false, ranAt: null });
@@ -441,7 +442,7 @@ export async function goalWatch(
       if (trigger.kind === "count" && cursor - triggerStart >= trigger.count) end = { trigger: trigger.label, detail: null };
       if (trigger.kind === "after" && now >= startedAt + trigger.ms) end = { trigger: trigger.label, detail: null };
       if (trigger.kind === "at" && now >= trigger.time) end = { trigger: trigger.label, detail: null };
-      if (trigger.kind === "idle" && lastMessageAt !== null && now - lastMessageAt >= trigger.ms) end = { trigger: trigger.label, detail: null };
+      if (trigger.kind === "idle" && now - lastMessageAt >= trigger.ms) end = { trigger: trigger.label, detail: null };
       if (trigger.kind === "budget" && spend) {
         const used = spend();
         if (used >= trigger.tokens) end = { trigger: trigger.label, detail: `${used} tokens` };
@@ -462,7 +463,7 @@ export async function goalWatch(
     for (const trigger of triggers) {
       if (trigger.kind === "after") waitMs = Math.min(waitMs, startedAt + trigger.ms - now);
       if (trigger.kind === "at") waitMs = Math.min(waitMs, trigger.time - now);
-      if (trigger.kind === "idle" && lastMessageAt !== null) waitMs = Math.min(waitMs, lastMessageAt + trigger.ms - now);
+      if (trigger.kind === "idle") waitMs = Math.min(waitMs, lastMessageAt + trigger.ms - now);
       // Spend grows between messages, as turns end: look at it every few seconds.
       if (trigger.kind === "budget" && spend) waitMs = Math.min(waitMs, BUDGET_LOOK_MS);
     }
@@ -511,14 +512,14 @@ export async function goalWatch(
         if (!voters.has(sender)) continue;
         const change = standingClaims.board.see(item, (text) => said.some((trigger) => saidIn(text, trigger)));
         if (change === "claim") lastClaim = item;
-        if (change) await appendFile(claimLog, `${JSON.stringify({ at: new Date(lastMessageAt ?? 0).toISOString(), sequence: item.sequence, seat: sender, claim: change === "claim", standing: standingClaims.board.count, of: voters.size })}\n`);
+        if (change) await appendFile(claimLog, `${JSON.stringify({ at: new Date(lastMessageAt).toISOString(), sequence: item.sequence, seat: sender, claim: change === "claim", standing: standingClaims.board.count, of: voters.size })}\n`);
       } else if (voters) {
         // Every seat has to stand by the claim. Saying it again renews it; saying anything else withdraws it.
         if (!voters.has(sender)) continue;
         const claims = said.some((trigger) => saidIn(item.content, trigger));
         if (claims) standing.add(sender);
         else if (!standing.delete(sender)) continue;
-        await appendFile(claimLog, `${JSON.stringify({ at: new Date(lastMessageAt ?? 0).toISOString(), sequence: item.sequence, seat: sender, claim: claims, standing: standing.size, of: voters.size })}\n`);
+        await appendFile(claimLog, `${JSON.stringify({ at: new Date(lastMessageAt).toISOString(), sequence: item.sequence, seat: sender, claim: claims, standing: standing.size, of: voters.size })}\n`);
         claim = claims && standing.size === voters.size ? item : null;
       } else if (said.some((trigger) => saidIn(item.content, trigger)) && claim === null) {
         claim = item;
