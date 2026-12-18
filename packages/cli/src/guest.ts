@@ -4,7 +4,7 @@ import { link, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "n
 import { isAbsolute, join as joinPath, resolve as resolvePathFrom } from "node:path";
 
 import { ApiClient, resolveBaseUrl, sameOrigin } from "./api-client.ts";
-import { closeInstanceEvents, instanceEventsFor, type InstanceEvents } from "./instance-events.ts";
+import { closeInstanceEvents, instanceEventsFor, whenSeated, type InstanceEvents } from "./instance-events.ts";
 import { compiledPrompt, type CompiledState } from "./compiled.ts";
 import { clearPendingReply, readPendingReply, writePendingReply, type PendingReply } from "./reply-outbox.ts";
 import { addTask, claimTask, controlEvent, controlPaths, latestForeignTaskSequence, noteRead, noteTasks, noteTasksSeen, pendingMentions, projectTasks, readMark, readThrough, recentTasks, taskMessage, type BoardMessage, type TaskAct } from "./board-controls.ts";
@@ -3881,6 +3881,8 @@ async function serve(args: string[], dependencies: GuestDependencies): Promise<u
   // A look still in flight when the loops are done must finish before the lock is given back: it
   // could otherwise begin a seat, and write a status, after a successor has taken the lock.
   let looking: Promise<void> | null = null;
+  // Told on the stream that this Instance was seated somewhere new while a look was in flight.
+  let lookAgain = false;
   const look = () => {
     if (looking !== null || closing || stopping.signal.aborted) return;
     looking = listSeats()
@@ -3894,13 +3896,26 @@ async function serve(args: string[], dependencies: GuestDependencies): Promise<u
         await statusWrite;
       })
       .catch(() => undefined)
-      .finally(() => (looking = null));
+      .finally(() => {
+        looking = null;
+        if (lookAgain) {
+          lookAgain = false;
+          look();
+        }
+      });
   };
   const rescan = setInterval(look, dependencies.rescanMs ?? RESCAN_MS);
+  // On the stream the service says when this Instance is seated somewhere new: look then, not at
+  // the next tick. Without the stream this is never called and the rescan alone finds new Rooms.
+  const unheard = whenSeated(dependencies, () => {
+    if (looking !== null) lookAgain = true;
+    else look();
+  });
   // Reconcile once now instead of making an already-addressed remote Room wait for the first tick.
   look();
   await finished;
   clearInterval(rescan);
+  unheard();
   closing = true;
   await looking;
   await statusWrite;

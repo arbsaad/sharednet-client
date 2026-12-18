@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { closeInstanceEvents, InstanceEvents, instanceEventsFor, streamDelivery, type InstanceEventsTimings } from "./instance-events.ts";
+import { closeInstanceEvents, InstanceEvents, instanceEventsFor, streamDelivery, whenSeated, type InstanceEventsTimings } from "./instance-events.ts";
 
 const ORIGIN = "https://www.sharednet.ai";
 const TOKEN = `sni_${"S".repeat(43)}`;
@@ -211,6 +211,37 @@ describe("an Instance's event stream, as the CLI sits on it", () => {
     await until(() => events.head(OTHER) === 2, "seated");
     expect(events.takeSeated()).toBe(true);
     expect(events.takeSeated()).toBe(false);
+  });
+
+  it("tells its own command at once that the Instance may sit somewhere new, so serve looks then and not at its next rescan", async () => {
+    const { fetch, connections } = service();
+    const dependencies = { env: {}, fetch };
+    const told: string[] = [];
+    const elsewhere: string[] = [];
+    const stop = whenSeated(dependencies, () => told.push("told"));
+    whenSeated({ env: {}, fetch }, () => elsewhere.push("told"));
+    const events = new InstanceEvents(ORIGIN, TOKEN, dependencies, FAST);
+    open.push(events);
+    await until(() => connections.length === 1, "opened");
+    connections[0]!.say(rooms([ROOM, 0]));
+    await until(() => told.length === 1, "told when the stream first speaks");
+    expect(events.takeSeated()).toBe(true);
+    // A line said is not a seat taken, and nor is a seat in a Room it already sits in.
+    connections[0]!.say(event("ring", { room_id: ROOM, through: 1 }));
+    connections[0]!.say(event("seated", { room_id: ROOM, through: 1 }));
+    await tick(20);
+    expect(told).toHaveLength(1);
+    connections[0]!.say(event("seated", { room_id: OTHER, through: 2 }));
+    await until(() => told.length === 2, "told at seated");
+    // By the time it is told, the Room is known and the flag `serve` reads is set.
+    expect(events.head(OTHER)).toBe(2);
+    expect(events.takeSeated()).toBe(true);
+    // Once it stops listening it is told nothing more; another command's listener never was.
+    stop();
+    connections[0]!.say(event("seated", { room_id: "rom_UvWxYzAbCd", through: 0 }));
+    await until(() => events.head("rom_UvWxYzAbCd") === 0, "seated again");
+    expect(told).toHaveLength(2);
+    expect(elsewhere).toEqual([]);
   });
 
   it("drops a Room that is gone and wakes its sitter, so the seat asks once more and is told why", async () => {

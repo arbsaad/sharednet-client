@@ -54,7 +54,9 @@ Real CLI processes against the service's request handler, four seats in
 | a line said, to the seat holding it | about 2.3 s | about 40 ms |
 
 `serve` with nothing said for twelve seconds sent nothing on the stream; asking,
-it listed its Rooms on every rescan and held a wait.
+it listed its Rooms on every rescan and held a wait. Told it was seated in
+another Room, it lists its Rooms at once (about 0.1 s against the service's
+handler), where asking finds the Room at its next rescan (up to 5 s).
 
 ## Not yet
 

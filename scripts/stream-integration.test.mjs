@@ -470,6 +470,7 @@ test("serve on the stream lists its Rooms when it is told it was seated, not eve
   assert.deepEqual(streamed.idle, [], "serve on the stream sent requests while nothing was said");
   assert.equal(polled.heldNow, 1, "a polling serve is held in a wait by the service");
   assert.equal(streamed.heldNow, 0, "the service holds a wait for a seat that should be sitting on the stream");
-  // Told, it found the Room sooner than a rescan comes round.
-  assert.equal(streamed.foundAfter < 5000, true, `found after ${streamed.foundAfter} ms`);
+  // Told, it looks at once: the next rescan is about 2.5 s away when the seat is taken (12.5 s into a
+  // 5 s rhythm), so waiting for it would show here. Asking, it can only be found at a rescan.
+  assert.equal(streamed.foundAfter < 1500, true, `found after ${streamed.foundAfter} ms`);
 });

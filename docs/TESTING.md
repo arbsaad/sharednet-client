@@ -44,7 +44,7 @@ held by the service as before, never woken to look at every line, and sits
 again once the Room is quiet; that a service with no stream, and a stream that goes
 away, leave the seat asking exactly as before; that a stream reopened at its
 age limit costs no request for the Room; and that `serve` finds a Room it was
-seated in when told, and wakes the same way. The stand-in proves the CLI's
+seated in as soon as it is told, not at its next rescan, and wakes the same way. The stand-in proves the CLI's
 side; the route itself is proven in the service's handler tests.
 
 `goal.test.ts` and `goal-run.test.ts` drive the goal commands against a fake

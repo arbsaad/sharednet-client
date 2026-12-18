@@ -47,6 +47,22 @@ type State =
   | "refused"
   | "closed";
 
+/** Per command: who to tell when a stream it holds says its Instance may sit somewhere new. */
+const seatedListeners = new WeakMap<object, Set<() => void>>();
+
+/**
+ * Calls `listener` each time a stream this command holds says its Instance may sit in a Room it did
+ * not: `serve` looks for the Room then, not at its next rescan. Returns the way to stop listening.
+ */
+export function whenSeated(dependencies: object, listener: () => void): () => void {
+  const listeners = seatedListeners.get(dependencies) ?? new Set<() => void>();
+  seatedListeners.set(dependencies, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export class InstanceEvents {
   /** Every open Room the Instance sits in and the last sequence said there, as last told. */
   private readonly heads = new Map<string, number>();
@@ -172,6 +188,17 @@ export class InstanceEvents {
     for (const done of [...this.settling]) done();
   }
 
+  private markSeated(): void {
+    this.seated = true;
+    for (const listener of [...(seatedListeners.get(this.dependencies) ?? [])]) {
+      try {
+        listener();
+      } catch {
+        // A listener's trouble is its own; the stream goes on.
+      }
+    }
+  }
+
   private tell(roomId: string | null, told: Told): void {
     const rooms = roomId === null ? [...this.sitting.keys()] : [roomId];
     for (const room of rooms) for (const done of [...(this.sitting.get(room) ?? [])]) done(told);
@@ -295,13 +322,14 @@ export class InstanceEvents {
       }
       // A Room it was not told of before may be one it was seated in while nobody was listening.
       const first = this.state === "opening" || this.state === "lost";
-      if (first || [...now.keys()].some((id) => !this.heads.has(id))) this.seated = true;
+      const fresh = first || [...now.keys()].some((id) => !this.heads.has(id));
       this.heads.clear();
       for (const [id, through] of now) this.heads.set(id, through);
       if (this.grace !== null) clearTimeout(this.grace);
       this.grace = null;
       this.state = "open";
       for (const done of [...this.settling]) done();
+      if (fresh) this.markSeated();
       // Whatever was said while the stream was away shows in where the Rooms now stand: everyone looks again.
       this.tell(null, "rung");
       return true;
@@ -310,8 +338,9 @@ export class InstanceEvents {
     if (event === "ring" || event === "seated") {
       const through = sequence(said.through);
       if (through === null) return false;
-      if (event === "seated" && !this.heads.has(room)) this.seated = true;
+      const fresh = event === "seated" && !this.heads.has(room);
       if (through > (this.heads.get(room) ?? -1)) this.heads.set(room, through);
+      if (fresh) this.markSeated();
       this.tell(room, "rung");
       return true;
     }
