@@ -417,6 +417,60 @@ function fakeDocker(answer: (call: DockerCall, command: readonly string[]) => { 
   return { docker, calls };
 }
 
+describe("a run's Claude effort", () => {
+  it.each([["claude-code", "max"], ["claude-code", undefined], ["codex", undefined]] as const)("reaches a %s agent only when the run names it (%s)", async (driver, effort) => {
+    const out = await temporary();
+    const plan: RunPlan = {
+      image: DEFAULT_IMAGE,
+      agents: parseAgents([driver]),
+      workspace: out,
+      cli: { root: "/opt/cli", entry: "src/main.ts" },
+      codexAuth: driver === "codex" ? { kind: "api-key" } : null,
+      claudeAuth: driver === "claude-code" ? "ANTHROPIC_API_KEY" : null,
+    };
+    const modelDriver = driver === "codex" ? "codex" : "claude";
+    // The turn runs until the Goal ends, as a real one would, so the run takes exactly one.
+    let started!: () => void;
+    const modelStarted = new Promise<void>((resolve) => { started = resolve; });
+    let stop!: () => void;
+    const modelStopped = new Promise<void>((resolve) => { stop = resolve; });
+    const { docker, calls } = fakeDocker(async (call, command) => {
+      if (command[0] === "sharednet" && command[1] === "join") return { stdout: JSON.stringify({ member_id: "i_ModelSeat01" }) };
+      if (command.includes(modelDriver)) {
+        started();
+        await modelStopped;
+        return { code: 137 };
+      }
+      if (call.args[0] === "stop") stop();
+      return {};
+    });
+    const start = Date.parse("2026-10-05T12:00:00.000Z");
+    let tick = start;
+    const goal = { message_id: "msg_goal000001", sequence: 1, until: ["after 60m"], started_at: new Date(start).toISOString(), ended_by: null };
+    const client = {
+      async request(method: string, path: string, _token: string, body?: unknown) {
+        if (method === "GET" && path === `/rooms/${ROOM}`) {
+          await modelStarted;
+          tick = start + 3_600_000;
+          return { room: { id: ROOM, state: "open", goal }, memberships: [] };
+        }
+        if (method === "POST" && path === `/rooms/${ROOM}/close`) return { room: { state: "closed", goal: { ...goal, ended_by: { ...(body as object), at: new Date(tick).toISOString() } } } };
+        return { items: [] };
+      },
+    } as unknown as ApiClient;
+    await runGoal(client, "sni_owner-seat", OWNER_KEY, {
+      plan, roomId: ROOM, inviteToken: INVITE, goal: "Keep working.", goalSequence: 1,
+      until: goal.until, baseUrl: "https://www.sharednet.ai", out, checkEveryMs: 60_000, quietChecks: true, ...(effort ? { claudeEffort: effort } : {}),
+    }, { docker, now: () => new Date(tick), sleep: async () => undefined });
+    const execs = calls.filter((call) => call.args[0] === "exec");
+    const turn = execs.find((call) => call.args.includes(modelDriver))!.args.join(" ");
+    if (effort) expect(turn).toContain(`-e CLAUDE_CODE_EFFORT_LEVEL=${effort}`);
+    else expect(execs.map((call) => call.args.join(" ")).join("\n")).not.toContain("CLAUDE_CODE_EFFORT_LEVEL");
+    const episode = JSON.parse(await readFile(join(out, "episode.json"), "utf8"));
+    expect(episode.claude_effort).toBe(effort);
+  });
+});
+
 describe("unlimited turns", () => {
   it.each(["codex", "claude-code"])("lets %s run without a turn timeout and still interrupts it when the Goal expires", async (driver) => {
     const out = await temporary();

@@ -591,6 +591,12 @@ describe("reach: forming a group from the account CLI", () => {
     const claude = await harness(["goal", "run", "TASK.md", "--agent", "claude-code", "--until", "after: 1h", "--reasoning-effort", "medium"], []);
     expect(claude.stderr.join(" ")).toContain("this run has no codex agent");
     expect(claude.requests).toEqual([]);
+    const badClaude = await harness(["goal", "run", "TASK.md", "--agent", "claude-code", "--until", "after: 1h", "--claude-effort", "minimal"], []);
+    expect(badClaude.stderr.join(" ")).toContain("--claude-effort is one of low, medium, high, xhigh, max.");
+    expect(badClaude.requests).toEqual([]);
+    const noClaude = await harness(["goal", "run", "TASK.md", "--agent", "codex", "--until", "after: 1h", "--claude-effort", "max"], []);
+    expect(noClaude.stderr.join(" ")).toContain("--claude-effort tells Claude Code its effort level; this run has no claude-code agent.");
+    expect(noClaude.requests).toEqual([]);
     const window = await harness(["goal", "run", "TASK.md", "--agent", "codex", "--until", "after: 1h", "--context-window", "200000", "--compact-at", "262144"], []);
     expect(window.stderr.join(" ")).toContain("--compact-at is fewer tokens than --context-window");
     expect(window.requests).toEqual([]);

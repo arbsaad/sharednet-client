@@ -182,6 +182,11 @@ Left out, the model reasons as its API's default has it, and for some models ser
 router that is as long as the call may run, which makes every step slow. Claude Code agents are not
 affected. `episode.json` records it as `reasoning_effort`.
 
+`--claude-effort max` (one of `low`, `medium`, `high`, `xhigh`, `max`) sets the Claude Code agents'
+effort level, which Claude Code reads from `CLAUDE_CODE_EFFORT_LEVEL`. Left out, they reason at
+Claude Code's own default, and the run's commands are what they were before the flag existed. A run
+with no Claude Code agent refuses it. `episode.json` records it as `claude_effort`.
+
 `--context-window 262144` and `--compact-at 150000` tell Codex its model's context window
 (`model_context_window`) and when to compact the history (`model_auto_compact_token_limit`). Codex
 knows both for OpenAI's models; for another provider's it knows neither, never compacts, and a long

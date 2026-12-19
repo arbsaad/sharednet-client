@@ -755,6 +755,12 @@ export interface CodexBase {
 /** How hard a Codex seat's model reasons on each call: Codex passes it to the model API as `reasoning.effort`. */
 export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+/**
+ * `--claude-effort`: the effort level of every Claude Code seat, which Claude Code reads from its environment
+ * (`CLAUDE_CODE_EFFORT_LEVEL`). Left out, Claude Code reasons at its own default, as it always has.
+ */
+export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number];
 
 /**
  * What a run tells Codex about its seats' model, each passed to Codex as it is. Codex knows these for
@@ -1052,6 +1058,8 @@ export interface GoalRunInput {
   codeProvenance?: CodeProvenance;
   /** What Codex is told about the Codex seats' model; Codex's own defaults when left out. */
   codexModel?: CodexModel;
+  /** The Claude Code seats' effort level (`--claude-effort`); Claude Code's own default when left out. */
+  claudeEffort?: ClaudeEffort;
   /** The module slots (modules/index.ts); left out, every slot keeps today's behaviour. */
   modules?: HarnessModules;
   /**
@@ -1297,6 +1305,8 @@ export async function runGoal(
       ...(home ? ["-e", `HOME=${home}`] : []),
       ...(home && seat?.driver === "codex" ? ["-e", `CODEX_HOME=${home}/.codex`] : []),
       ...(home && seat?.driver === "gemini" ? geminiEnvironment(home) : []),
+      // Only a run that names it tells Claude Code its effort level: every other run's commands are what they were.
+      ...(seat?.driver === "claude-code" && input.claudeEffort !== undefined ? ["-e", `CLAUDE_CODE_EFFORT_LEVEL=${input.claudeEffort}`] : []),
       "-e",
       `SHAREDNET_BASE_URL=${seatBase}`,
       ...(seat?.member_id ? ["-e", `SHAREDNET_SEAT=${seat.member_id}`] : []),
@@ -1917,6 +1927,7 @@ export async function runGoal(
           turn_limit_s: turnLimitSeconds,
           // Only a run that holds its turns, or whose seats are its owner's own, says so.
           ...(input.activeTurns === undefined ? {} : { active_turns: input.activeTurns }),
+          ...(input.claudeEffort === undefined ? {} : { claude_effort: input.claudeEffort }),
           ...(typeof input.inviteToken === "string" ? {} : { seats: "own" }),
           turn_policy: turnPolicy,
           // Only a run whose seats loop on their own says so: an ordinary run's record is what it was.
