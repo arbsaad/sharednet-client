@@ -11,7 +11,7 @@ import { READ_OPTIONS, isGuestVerb, messageQueryFrom, runGuestVerb, type Command
 import { login } from "./login.ts";
 import { goalExport, goalWatch, parseUntilList, readGoalFile, startGoal, withRequestLimit } from "./goal.ts";
 import { readResumeSource } from "./goal-resume.ts";
-import { REASONING_EFFORTS, cliPackage, codexApi, discoverCodeProvenance, dockerRunner, isolationNames, parseAgents, parseDisallowedTools, prepareRun, runContainers, runGoal, type CodeProvenance, type DockerRunner, type MessageRouting, type ReasoningEffort } from "./goal-run.ts";
+import { CLAUDE_EFFORTS, REASONING_EFFORTS, cliPackage, codexApi, discoverCodeProvenance, dockerRunner, isolationNames, parseAgents, parseDisallowedTools, prepareRun, runContainers, runGoal, type CodeProvenance, type DockerRunner, type ClaudeEffort, type MessageRouting, type ReasoningEffort } from "./goal-run.ts";
 import { assertServeDemoGoalUnaddressed, parseServeDemoAgents, runServeGoalDemo, type ServeKickoff } from "./goal-serve-demo.ts";
 import { assertGoalRunHarnessAgentCount, getHarnessModeSpec, resolveGoalRunHarnessMode, resolveRuntimeHarnessMode, type RuntimeHarnessResolution } from "./harness-modes.ts";
 import { parseDuration } from "./triggers.ts";
@@ -158,6 +158,7 @@ const optionValueNames = new Set([
   "host",
   "port",
   "reasoning-effort",
+  "claude-effort",
   "context-window",
   "compact-at",
   "task-judge",
@@ -675,7 +676,7 @@ export async function sayNextGoal(client: ApiClient, apiKey: string, runnerToken
 }
 
 async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments, dependencies: ResolvedDependencies): Promise<unknown> {
-  assertOnlyOptions(parsed, ["agent", "until", "workspace", "out", "name", "image", "agent-user", "isolate", "model-api", "check-every", "quiet-checks", "web-search", "turn-limit", "active-turns", "turn-policy", "loop", "rest", "said-by", "claims", "seats", "type", "mention-gate", "task-gate", "message-routing", "harness-mode", "reasoning-effort", "context-window", "compact-at", "task-judge", "task-board", "roster", "activity-view", "topology", "message-schema", "probe", "probe-every", "disallow-tools", "resume-from", "earlier-rooms", "room"]);
+  assertOnlyOptions(parsed, ["agent", "until", "workspace", "out", "name", "image", "agent-user", "isolate", "model-api", "check-every", "quiet-checks", "web-search", "turn-limit", "active-turns", "turn-policy", "loop", "rest", "said-by", "claims", "seats", "type", "mention-gate", "task-gate", "message-routing", "harness-mode", "reasoning-effort", "claude-effort", "context-window", "compact-at", "task-judge", "task-board", "roster", "activity-view", "topology", "message-schema", "probe", "probe-every", "disallow-tools", "resume-from", "earlier-rooms", "room"]);
   const requestedType = roomType(parsed);
   const namedMode = option(parsed, "harness-mode");
   const turnPolicy = option(parsed, "turn-policy") ?? "legacy";
@@ -742,7 +743,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
   if (parsed.positionals.length !== 1) {
     throw localError(
       "invalid_arguments",
-      "Usage: sharednet goal run <goal file> [--type board|compiled] --agent codex[:model][=<seat name>] [--agent claude-code|gemini[:model][=<seat name>]]... --until <trigger> [--until ...] [--workspace <dir>] [--out <dir>] [--name <name>] [--image <image>] [--agent-user <user>] [--isolate] [--model-api <url>] [--check-every 1m] [--quiet-checks] [--web-search live|off] [--turn-limit <duration>] [--active-turns <n>] [--turn-policy legacy|cooperative-v1] [--loop wake|self [--rest 2m]] [--said-by any|all [--claims standing|literal]] [--seats guests|own] [--reasoning-effort none|minimal|low|medium|high|xhigh] [--context-window <tokens>] [--compact-at <tokens>] [--harness-mode research/<mode>@1|runtime/serve-first@1|runtime/serve-all@1 | --mention-gate/--task-gate/--message-routing broadcast|mentions|mentions-only|board] [--task-judge off|lexical] [--task-board off|open] [--roster names|models] [--activity-view[=runner|board]] [--topology all|islands:<K>] [--message-schema free|sbar] [--probe <command> [--probe-every 5m]] [--disallow-tools <Tool,Tool>] [--resume-from <record dir> [--earlier-rooms <file>]] [--room <room id>]",
+      "Usage: sharednet goal run <goal file> [--type board|compiled] --agent codex[:model][=<seat name>] [--agent claude-code|gemini[:model][=<seat name>]]... --until <trigger> [--until ...] [--workspace <dir>] [--out <dir>] [--name <name>] [--image <image>] [--agent-user <user>] [--isolate] [--model-api <url>] [--check-every 1m] [--quiet-checks] [--web-search live|off] [--turn-limit <duration>] [--active-turns <n>] [--turn-policy legacy|cooperative-v1] [--loop wake|self [--rest 2m]] [--said-by any|all [--claims standing|literal]] [--seats guests|own] [--reasoning-effort none|minimal|low|medium|high|xhigh] [--claude-effort low|medium|high|xhigh|max] [--context-window <tokens>] [--compact-at <tokens>] [--harness-mode research/<mode>@1|runtime/serve-first@1|runtime/serve-all@1 | --mention-gate/--task-gate/--message-routing broadcast|mentions|mentions-only|board] [--task-judge off|lexical] [--task-board off|open] [--roster names|models] [--activity-view[=runner|board]] [--topology all|islands:<K>] [--message-schema free|sbar] [--probe <command> [--probe-every 5m]] [--disallow-tools <Tool,Tool>] [--resume-from <record dir> [--earlier-rooms <file>]] [--room <room id>]",
     );
   }
   const agents = parseAgents(parsed.repeated.get("agent") ?? []);
@@ -795,6 +796,13 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
   const compactAt = tokens("compact-at");
   if (contextWindow !== undefined && compactAt !== undefined && compactAt >= contextWindow) {
     throw localError("invalid_arguments", "--compact-at is fewer tokens than --context-window: the history is compacted before it fills the window.");
+  }
+  const claudeEffort = option(parsed, "claude-effort");
+  if (claudeEffort !== undefined && !(CLAUDE_EFFORTS as readonly string[]).includes(claudeEffort)) {
+    throw localError("invalid_arguments", `--claude-effort is one of ${CLAUDE_EFFORTS.join(", ")}.`);
+  }
+  if (claudeEffort !== undefined && !agents.some((agent) => agent.driver === "claude-code")) {
+    throw localError("invalid_arguments", "--claude-effort tells Claude Code its effort level; this run has no claude-code agent.");
   }
   const tuned = [["--reasoning-effort", reasoningEffort], ["--context-window", contextWindow], ["--compact-at", compactAt]].filter(([, value]) => value !== undefined);
   if (tuned.length > 0 && !agents.some((agent) => agent.driver === "codex")) {
@@ -928,6 +936,7 @@ async function goalRunCommand(parsed: ParsedArguments, globals: GlobalArguments,
           ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
           ...(turnLimitMs === undefined ? {} : { turnLimitMs }),
           ...(activeTurns === undefined ? {} : { activeTurns }),
+          ...(claudeEffort === undefined ? {} : { claudeEffort: claudeEffort as ClaudeEffort }),
           codexModel: {
             ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
             ...(contextWindow === undefined ? {} : { contextWindow }),
