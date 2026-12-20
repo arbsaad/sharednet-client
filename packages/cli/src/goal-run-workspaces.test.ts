@@ -131,6 +131,11 @@ describe("goal run --workspaces own", () => {
       "--driver", "local", "--opt", "type=overlay", "--opt", "device=overlay", "--opt", `o=lowerdir=${workspace}.seats/.base,upperdir=${workspace}.seats/${name}/upper,workdir=${workspace}.seats/${name}/work`, volume(name),
     ]));
     const runs = calls.filter((args) => args[0] === "run");
+    // The base and the upper layers are the seats' user's before anything is copied into them.
+    const handed = runs.findIndex((args) => args.includes("chown"));
+    expect(runs[handed]!.slice(0, 4)).toEqual(["run", "--rm", "--user", "root"]);
+    expect(runs[handed]!.slice(-3)).toEqual(["/seats/.base", "/seats/codex-1/upper", "/seats/codex-2/upper"]);
+    expect(handed).toBeLessThan(runs.findIndex((args) => args.includes("cp")));
     expect(runs.find((args) => args.includes(containerName(ROOM, "codex-1")))).toContain(`${volume("codex-1")}:/workspace`);
     expect(runs.find((args) => args.includes(containerName(ROOM)))).toEqual(expect.arrayContaining([`${workspace}:/workspace`, `${volume("codex-1")}:/seats/codex-1`, `${volume("codex-2")}:/seats/codex-2`]));
     expect(calls.find((args) => args[0] === "volume" && args[1] === "rm")).toEqual(["volume", "rm", "--force", volume("codex-1"), volume("codex-2")]);

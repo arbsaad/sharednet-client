@@ -1194,6 +1194,10 @@ export async function runGoal(
   const forkWorkspaces = async () => {
     await mkdir(join(seatsDir, ".base"), { recursive: true });
     for (const seat of records) for (const layer of ["upper", "work"]) await mkdir(join(seatsDir, seat.name, layer), { recursive: true });
+    // The seats' user writes the base, and owns each copy's top folder (an overlay's root is its upper layer's): on a Linux host
+    // that user need not be this machine's, so the folders are handed to it, as the layers are removed, by root in a container.
+    const handed = await docker(["run", "--rm", "--user", "root", "--volume", `${seatsDir}:${SEATS_DIR}`, plan.image, "chown", user, `${SEATS_DIR}/.base`, ...records.map((seat) => `${SEATS_DIR}/${seat.name}/upper`)]);
+    if (handed.code !== 0) throw localError("container_failed", `The seats' folders could not be given to ${user}: ${handed.stderr.trim()}`);
     const copied = await docker(["run", "--rm", "--user", user, "--volume", `${plan.workspace}:/from:ro`, "--volume", `${join(seatsDir, ".base")}:/to`, plan.image, "cp", "-a", "/from/.", "/to/"]);
     if (copied.code !== 0) throw localError("container_failed", `The seats' base could not be copied from the workspace: ${copied.stderr.trim()}`);
     for (const seat of records) {
