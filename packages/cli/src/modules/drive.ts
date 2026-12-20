@@ -132,7 +132,7 @@ export class DriveWorkspaces implements TurnWorkspaces {
     const turn = `your turn ${merge.turn} did not land`;
     switch (merge.outcome) {
       case "conflict":
-        return `@${merge.seat} ${turn}: someone else landed changes to the same lines of ${listed(merge.files)}. Those files in your copy now hold both sides between <<<<<<< head and >>>>>>> mine. Nothing of the turn landed; settle the marked lines and it lands when your next turn ends.\n${merge.output}`;
+        return `@${merge.seat} ${turn}: it conflicts with what someone else landed meanwhile in ${listed(merge.files)}. Nothing of the turn landed. A file you both changed on the same lines now holds both sides between <<<<<<< head and >>>>>>> mine: settle those lines. A file you deleted that they changed is back as they left it: delete it again only if it should still go. A binary file both changed has theirs beside it as <file>.theirs. The rest of your turn lands when your next turn ends.\n${merge.output}`;
       case "refused":
         return `@${merge.seat} ${turn}: ${merge.output}`;
       default:

@@ -250,7 +250,7 @@ describe.skipIf(!python)("goal run --workspaces drive", () => {
     expect(first.map((merge) => merge.outcome)).toEqual(["conflict", "merged"]);
     const [loser, winner] = [first[0]!.seat, first[1]!.seat];
     expect(told).toHaveLength(1);
-    expect(told[0]!.content).toMatch(new RegExp(`^@${loser} your turn 1 did not land: someone else landed changes to the same lines of f\\.txt`, "u"));
+    expect(told[0]!.content).toMatch(new RegExp(`^@${loser} your turn 1 did not land: it conflicts with what someone else landed meanwhile in f\\.txt\\. Nothing of the turn landed\\.`, "u"));
     // Main holds what landed, committed, once the run ends; the drive's database is in the record.
     expect(await readFile(join(workspace, "f.txt"), "utf8")).toBe(`one\ntwo by ${winner}\n`);
     // At the end the loser's copy still holds the markers, which do not land; the winner has nothing left.

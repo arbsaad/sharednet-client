@@ -118,6 +118,21 @@ describe.skipIf(!python)("--workspaces drive", { timeout: 30_000 }, () => {
     expect(await until(() => read("a"), (text) => text?.startsWith("ONE uno") ?? false)).toBe("ONE uno\ntwo\nthree\nfour\nfive\nsix\n");
   });
 
+  it("brings back a file a seat deleted while someone else changed it, and lands the deletion only once made again", async () => {
+    const { workspaces, read } = await team();
+    await writeFile(join(workspaces.copy("a"), "f.txt"), "ONE\ntwo\nthree\nfour\nfive\nsix\n");
+    await rm(join(workspaces.copy("b"), "f.txt"));
+    await workspaces.give("a", 1);
+    const refused = await workspaces.give("b", 1);
+    expect([refused.outcome, refused.output]).toEqual(["conflict", "f.txt: deleted on one side, changed on the other"]);
+    expect(workspaces.told(refused)).toContain("A file you deleted that they changed is back as they left it");
+    expect(await read("b")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\n");
+    expect((await workspaces.give("b", 2)).outcome).toBe("nothing");
+    await rm(join(workspaces.copy("b"), "f.txt"));
+    expect((await workspaces.give("b", 3)).outcome).toBe("merged");
+    expect(await until(() => read("a"), (text) => text === null)).toBeNull();
+  });
+
   it("keeps what .gitignore ignores and each seat's git its own", async () => {
     const { main, workspaces, read } = await team();
     await writeFile(join(workspaces.copy("a"), "build", "tool"), "rebuilt by a\n");

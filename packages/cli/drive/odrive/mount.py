@@ -346,6 +346,10 @@ class Mount:
                 x = bool(self._stat(rel) and self._stat(rel).st_mode & 0o100)
                 self._write(rel, marked, x)
                 self.held[rel] = sig(h(marked), x)
+            elif head_hash and not os.path.exists(os.path.join(self.root, rel)):
+                # Deleted here, changed there: the file comes back as they left it, so the deletion lands
+                # only if it is made again, knowing what it removes.
+                self._write(rel, self.d.blob(head_hash), head_x)
             elif head_hash:
                 self._write(rel + ".theirs", self.d.blob(head_hash), head_x)
             self.index[rel] = (c["head"], sig(head_hash, head_x))  # the next send is based on the drive's head
