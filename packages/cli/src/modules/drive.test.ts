@@ -68,6 +68,28 @@ describe("--workspaces drive (parsing)", () => {
   });
 });
 
+describe("--workspaces drive (turns)", () => {
+  it("starts a seat's next turn only when its last turn has landed, since the runner does not wait for a landing", async () => {
+    let release = () => {};
+    const landed = new Promise<void>((done) => { release = done; });
+    const sh: Shell = async (command) => {
+      if (command.includes(" land ")) await landed;
+      return { code: 0, stdout: JSON.stringify({ ok: true, landed: 1, files: ["f.txt"], merged: [] }), stderr: "" };
+    };
+    const workspaces = new DriveWorkspaces(sh, { main: "/m", seats: "/s", code: "/c", data: "/d" }, ["a", "b"], { now: () => 0 });
+    const merge = workspaces.give("a", 1);
+    let next = false;
+    const takenIn = workspaces.takeIn("a").then(() => { next = true; });
+    expect(await workspaces.takeIn("b")).toBeNull();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(next).toBe(false);
+    release();
+    await takenIn;
+    expect(next).toBe(true);
+    expect((await merge).outcome).toBe("merged");
+  });
+});
+
 describe.skipIf(!python)("--workspaces drive", { timeout: 30_000 }, () => {
   it("lands a turn's changes, which the other copies take in without a turn of their own, and main only when the run ends", async () => {
     const { main, workspaces, read } = await team();
@@ -77,7 +99,7 @@ describe.skipIf(!python)("--workspaces drive", { timeout: 30_000 }, () => {
     expect([merge.outcome, merge.files.sort()]).toEqual(["merged", ["f.txt", "new.txt"]]);
     expect(await until(() => read("b"), (text) => text?.startsWith("ONE") ?? false)).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\n");
     expect(await until(() => read("b", "new.txt"), (text) => text !== null)).toBe("new\n");
-    expect(await workspaces.takeIn()).toBeNull();
+    expect(await workspaces.takeIn("b")).toBeNull();
     expect(await readFile(join(main, "f.txt"), "utf8")).toBe("one\ntwo\nthree\nfour\nfive\nsix\n");
     await workspaces.finish(["a", "b"]);
     expect(await readFile(join(main, "f.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\n");

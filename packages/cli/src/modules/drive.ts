@@ -33,6 +33,8 @@ export class DriveWorkspaces implements TurnWorkspaces {
   private readonly paths: DrivePaths;
   private readonly seats: readonly string[];
   private readonly options: { now: () => number; sleep: (ms: number) => Promise<void>; port: number };
+  /** Each seat's landing in progress: its next turn starts when it is done (see takeIn). */
+  private readonly landing = new Map<string, Promise<unknown>>();
 
   constructor(sh: Shell, paths: DrivePaths, seats: readonly string[], options: { now: () => number; sleep?: (ms: number) => Promise<void>; port?: number }) {
     this.sh = sh;
@@ -78,12 +80,24 @@ export class DriveWorkspaces implements TurnWorkspaces {
     throw new Error(`${what}: ${last}`);
   }
 
-  /** Nothing to do: a copy takes in what lands while it lands. */
-  async takeIn(): Promise<string | null> {
+  /**
+   * A copy takes in what lands while it lands, so there is nothing to hand over; but the seat's next turn waits until its
+   * last turn has landed. The runner does not wait for a landing before the next turn, and a landing takes the copy as it
+   * finds it: a turn that wrote meanwhile would land half done, and a file it changed while its earlier version was being
+   * merged would be taken as based on the merged version, which it is not.
+   */
+  async takeIn(seat: string): Promise<string | null> {
+    await this.landing.get(seat);
     return null;
   }
 
-  async give(seat: string, turn: number, cut = false): Promise<Merge> {
+  give(seat: string, turn: number, cut = false): Promise<Merge> {
+    const work = this.land(seat, turn, cut);
+    this.landing.set(seat, work.catch(() => undefined));
+    return work;
+  }
+
+  private async land(seat: string, turn: number, cut: boolean): Promise<Merge> {
     const asked = this.options.now();
     const ran = await this.sh(this.odrive(`land --dir ${quote(this.copy(seat))} ${quote(`${seat}: turn ${turn}${cut ? ", cut short by the end of the run" : ""}`)}`, seat));
     let landing: Landing;
