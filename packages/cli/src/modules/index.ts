@@ -58,6 +58,7 @@ export function describeModules(modules: HarnessModules): Record<string, unknown
     topology: modules.topology.kind === "islands" ? `islands:${modules.topology.count}` : "all",
     protocol: modules.messageSchema,
     information: modules.probe ? { probe: modules.probe.command, every_ms: modules.probe.everyMs } : null,
+    ...(modules.workspaces?.kind === "drive" ? { workspace: { kind: "drive" } } : {}),
     ...(modules.workspaces?.kind === "own" ? { workspace: { kind: "own", merge_check: modules.workspaces.mergeCheck, ...(modules.workspaces.handInCheck ? { hand_in_check: modules.workspaces.handInCheck } : {}), ...(modules.workspaces.mergeOn ? { merge_on: modules.workspaces.mergeOn } : {}) } } : {}),
   };
 }

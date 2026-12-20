@@ -9,7 +9,8 @@ import { ACTIVITY_HELP, TASK_BOARD_HELP, TASK_JUDGE_HELP, keepsBoard, renderActi
 import { ClaimBoard, QUIET_MS, restingNote, standingRule, type Claims } from "./modules/standing.ts";
 import { seatLabel } from "./modules/team.ts";
 import { reachable, topologyHelp } from "./modules/topology.ts";
-import { COMMITS_EVERY_MS, SeatWorkspaces, workspacesRule, type Merge } from "./modules/workspaces.ts";
+import { COMMITS_EVERY_MS, SeatWorkspaces, workspacesRule, type Merge, type TurnWorkspaces } from "./modules/workspaces.ts";
+import { DriveWorkspaces } from "./modules/drive.ts";
 import { TASK_HELP, MENTION_HELP, TASK_PROFILE, TASK_HOOK, TASK_HOOK_SETTINGS } from "./task-guard.ts";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -239,6 +240,8 @@ const AGENT_USER_PATTERN = /^(?:[a-z_][a-z0-9_-]{0,31}|[0-9]{1,10}(?::[0-9]{1,10
 const CONTAINER_WORKSPACE = "/workspace";
 /** Where the checks' container sees the seats' own copies of the workspace (`--workspaces own`). */
 const SEATS_DIR = "/seats";
+/** `--workspaces drive`: where the checks' container keeps the drive's database and its daemons' logs (the record's drive/). */
+const DRIVE_DATA = "/drive";
 const CONTAINER_HOMES = "/home/agents";
 const CONTAINER_CLI = "/opt/sharednet";
 const CONTAINER_CODEX_AUTH = "/run/codex/auth.json";
@@ -1180,7 +1183,9 @@ export async function runGoal(
     "infinity",
   ]);
   /** The checks' container: the image and the shared workspace, and nothing an Agent installed or holds; with own workspaces, the seats' copies too. */
-  const startChecks = () => docker(["run", "--detach", "--name", checks, ...(isolated ? ["--network", names.network] : []), "--volume", `${plan.workspace}:${CONTAINER_WORKSPACE}`, ...(seatWorkspaces ? records.flatMap((seat) => ["--volume", `${seatVolume(seat.name)}:${SEATS_DIR}/${seat.name}`]) : []), plan.image, "sleep", "infinity"]);
+  const startChecks = () => docker(["run", "--detach", "--name", checks, ...(isolated ? ["--network", names.network] : []), "--volume", `${plan.workspace}:${CONTAINER_WORKSPACE}`, ...(seatWorkspaces ? records.flatMap((seat) => ["--volume", `${seatVolume(seat.name)}:${SEATS_DIR}/${seat.name}`]) : []),
+    // --workspaces drive: the drive's Python package comes with this CLI; its database and logs go to the record.
+    ...(driveWorkspaces ? ["--volume", `${plan.cli.root}:${CONTAINER_CLI}:ro`, "--volume", `${join(input.out, "drive")}:${DRIVE_DATA}`] : []), plan.image, "sleep", "infinity"]);
   /**
    * `--workspaces own`: the base, copied once from the workspace as it is now, by the seats' user, and not touched again; then each
    * seat's overlay volume over it. A layer holds only what its seat changed: what nobody changed (a build cache, a built compiler)
@@ -1298,9 +1303,13 @@ export async function runGoal(
 
   // --workspaces own: git runs in the checks' container, as the seats' user, on main (/workspace) and every copy (/seats).
   const ownWorkspaces = modules.workspaces?.kind === "own" ? modules.workspaces : null;
-  const seatWorkspaces = ownWorkspaces
-    ? new SeatWorkspaces((script) => exec(null, ["sh", "-c", script]), { main: CONTAINER_WORKSPACE, seats: SEATS_DIR }, { mergeCheck: ownWorkspaces.mergeCheck, now: () => dependencies.now().getTime() })
+  // --workspaces drive: the same copies, kept current file by file by an Open Drive in the checks' container.
+  const driveWorkspaces = modules.workspaces?.kind === "drive"
+    ? new DriveWorkspaces((script) => exec(null, ["sh", "-c", script]), { main: CONTAINER_WORKSPACE, seats: SEATS_DIR, code: `${CONTAINER_CLI}/drive`, data: DRIVE_DATA }, records.map((seat) => seat.name), { now: () => dependencies.now().getTime(), sleep })
     : null;
+  const seatWorkspaces: TurnWorkspaces | null = ownWorkspaces
+    ? new SeatWorkspaces((script) => exec(null, ["sh", "-c", script]), { main: CONTAINER_WORKSPACE, seats: SEATS_DIR }, { mergeCheck: ownWorkspaces.mergeCheck, now: () => dependencies.now().getTime() })
+    : driveWorkspaces;
   /** Seats whose last turn the end of the run cut short: what it left is kept, not merged. */
   const cutShort = new Set<string>();
   /** Turns being merged. */
@@ -1314,7 +1323,7 @@ export async function runGoal(
   /** A merge, in the record; one that did not go in is said to its seat by name, so it hears it even while its DONE stands. */
   const merged = async (seat: SeatRecord | null, merge: Merge, tell: boolean) => {
     await appendFile(join(input.out, "merges.ndjson"), `${JSON.stringify({ at: dependencies.now().toISOString(), ...merge })}\n`);
-    const told = tell ? SeatWorkspaces.told(merge, ownWorkspaces?.mergeCheck ?? null) : null;
+    const told = tell ? (seatWorkspaces?.told(merge) ?? null) : null;
     if (!told) return;
     try {
       await client.request("POST", `/rooms/${encodeURIComponent(input.roomId)}/owner-messages`, apiKey, { content: told, as: "runner" });
@@ -1339,6 +1348,11 @@ export async function runGoal(
   const setUp = async () => {
     if (isolated) await startGateway();
     if (seatWorkspaces) await forkWorkspaces();
+    // The seats' user writes the drive's database: the folder is made open to it.
+    if (driveWorkspaces) {
+      await mkdir(join(input.out, "drive"), { recursive: true });
+      await chmod(join(input.out, "drive"), 0o777);
+    }
     const checker = await startChecks();
     if (checker.code !== 0) throw localError("container_failed", `The checks' container did not start: ${checker.stderr.trim()}`);
     // --workspaces own: main's mark of what has merged and passed, which a seat's turn starts from.

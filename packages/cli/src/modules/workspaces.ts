@@ -26,7 +26,7 @@
  */
 import { localError } from "../errors.ts";
 
-export type WorkspaceKind = "shared" | "own";
+export type WorkspaceKind = "shared" | "own" | "drive";
 
 export interface Workspaces {
   kind: WorkspaceKind;
@@ -41,13 +41,14 @@ export interface Workspaces {
 export const SHARED_WORKSPACES: Workspaces = Object.freeze({ kind: "shared", mergeCheck: null }) as Workspaces;
 
 export function parseWorkspaces(kind: string | undefined, mergeCheck: string | undefined, handInCheck?: string, mergeOn?: string): Workspaces {
-  if (kind !== undefined && kind !== "shared" && kind !== "own") throw localError("invalid_arguments", "--workspaces must be shared or own.");
+  if (kind !== undefined && kind !== "shared" && kind !== "own" && kind !== "drive") throw localError("invalid_arguments", "--workspaces must be shared, own or drive.");
   for (const [option, command] of [["--merge-check", mergeCheck], ["--hand-in-check", handInCheck]] as const) {
     if (command !== undefined && kind !== "own") throw localError("invalid_arguments", `${option} runs on what the seats' turns merged: add --workspaces own.`);
     if (command !== undefined && !command.trim()) throw localError("invalid_arguments", `${option} needs a command.`);
   }
   if (mergeOn !== undefined && mergeOn !== "turn" && mergeOn !== "commit") throw localError("invalid_arguments", "--merge-on must be turn or commit.");
   if (mergeOn !== undefined && kind !== "own") throw localError("invalid_arguments", "--merge-on says when a seat's work is merged: add --workspaces own.");
+  if (kind === "drive") return { kind, mergeCheck: null };
   return kind === "own" ? { kind, mergeCheck: mergeCheck ?? null, ...(handInCheck ? { handInCheck } : {}), ...(mergeOn === "commit" ? { mergeOn } : {}) } : SHARED_WORKSPACES;
 }
 
@@ -56,8 +57,27 @@ export const COMMITS_EVERY_MS = 10_000;
 
 /** What the opening says, so a seat knows where its changes go and when the others' come in. */
 export function workspacesRule(workspaces: Workspaces): string | null {
+  if (workspaces.kind === "drive") return DRIVE_RULE;
   if (workspaces.kind !== "own") return null;
   return `Your /workspace is your own copy of the team's. When a turn of yours starts, what the others have merged since is merged into it; ${workspaces.mergeOn === "commit" ? "what you commit is merged into the team's at once, so add to a commit with another one and never amend or rebase it; when the turn ends, the rest is committed and merged too" : "when it ends, what you changed is committed and merged into the team's"}, and the others get it at their next turn. A merge that conflicts${workspaces.mergeCheck ? ` or after which \`${workspaces.mergeCheck}\` fails` : ""} is undone and told to you alone. \`git log\` shows what has been merged, turn by turn.`;
+}
+
+/** The opening's words for `--workspaces drive` (see drive.ts). */
+export const DRIVE_RULE = "Your /workspace is your own copy of the team's. A file you have not changed takes in what the others land the moment they land it. When a turn of yours ends, every file you changed lands at once, each merged with what the others landed meanwhile, line by line. A file where you and someone else changed the same lines does not land: it gets both sides between <<<<<<< head and >>>>>>> mine, nothing of that turn lands, and you are told; settle those lines and it lands when your next turn ends. What .gitignore ignores (your build) and your .git stay in your copy only. `git status` also shows what the others landed: leave the files you did not change as they are, or your next landing undoes their work.";
+
+/** What a turn-by-turn workspace does for the runner: `own` (git, SeatWorkspaces) and `drive` (DriveWorkspaces). */
+export interface TurnWorkspaces {
+  copy(seat: string): string;
+  prepare(): Promise<void>;
+  takeIn(seat: string): Promise<string | null>;
+  give(seat: string, turn: number, cut?: boolean): Promise<Merge>;
+  giveCommitted(running: ReadonlyArray<{ seat: string; turn: number }>): Promise<Merge[]>;
+  unlock(seats: readonly string[]): Promise<void>;
+  keep(seat: string, turn: number): Promise<Merge>;
+  handIn(check: string): Promise<Merge[]>;
+  finish(seats: readonly string[]): Promise<void>;
+  /** What the seat hears of a merge, or null when it need not hear of it. */
+  told(merge: Merge): string | null;
 }
 
 /** Where main's last good state is kept: what has merged (and passed the check). A copy takes in this, not main's HEAD mid-merge. */
@@ -85,7 +105,7 @@ const tail = (result: { stdout: string; stderr: string }, chars = 1_500) => {
 };
 const listed = (files: readonly string[], most = 6) => files.slice(0, most).join(", ") + (files.length > most ? ` and ${files.length - most} more` : "");
 
-export class SeatWorkspaces {
+export class SeatWorkspaces implements TurnWorkspaces {
   /** Turns waiting to be merged; `landing` while some are. Only `land` and `handIn` touch main, one at a time. */
   private waiting: Offer[] = [];
   private landing = false;
@@ -266,6 +286,10 @@ export class SeatWorkspaces {
   }
 
   /** What to say to the seat about a merge of its turn that did not go in; null when there is nothing to say. */
+  told(merge: Merge): string | null {
+    return SeatWorkspaces.told(merge, this.options.mergeCheck);
+  }
+
   static told(merge: Merge, mergeCheck: string | null): string | null {
     const turn = `your turn ${merge.turn} was not merged into the team's workspace`;
     switch (merge.outcome) {

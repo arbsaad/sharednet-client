@@ -222,6 +222,24 @@ files, git's or the command's words, the time it waited before its merge, spent 
 in all, and how many merges were checked with it (`batch`). Git runs in the checks' container, as the seats' user, so
 the image needs git and the folder must be a git repository with a commit.
 
+`--workspaces drive` gives each seat the same copy, but what travels between the copies is files, not
+commits. An Open Drive (the Python package in the CLI's `drive/` folder) runs in the checks' container, holding
+every file's versions: one history per path, one sequence for the whole drive. A daemon beside each copy keeps
+it current: a file the seat has not changed takes in what the others land at once, not when its next turn starts.
+When a turn ends, every file the seat changed lands as one changeset, all of it or none. A file someone else landed
+meanwhile is merged on the drive, that file alone and by its kind: an append-only log (`*.ndjson`, `*.log`) never
+conflicts, JSON merges key by key, text hunk by hunk; nobody rebases, and files nobody else touched never wait. Two
+changes conflict only where they change the same lines (an insertion right after the other side's change is not a
+conflict, as it is to git). Then nothing of the turn lands, the seat's copy gets both sides between markers, and the
+seat alone hears of it; the marked files land when its next turn ends, once settled. Markers never reach the drive.
+What `.gitignore` ignores (a build) and each copy's `.git` stay the seat's own; the executable bit travels with a file.
+A copy's git sees what the others land as changes of its own, so the opening tells the seats to leave the files they
+did not change as they are. A turn the end of the run cut short stays in its copy, unlanded (`cut`). Then the drive's
+head is written into the shared folder and committed there. Each landing is a line of `merges.ndjson` (`merged` with
+the files it merged with others', `nothing`, `conflict`, `refused`, `cut`); the drive's database, with every version
+of every file and who landed it, and each daemon's log are in the record's `drive/`. The image needs python3 (3.8 or
+later, with sqlite3) and git. `--merge-check`, `--hand-in-check` and `--merge-on` are for `own`.
+
 ## Presets
 
 `--harness-mode` names a frozen combination. The new options cannot be combined with one yet.
@@ -252,7 +270,7 @@ with `index.ts` holding their defaults, the run record and the environment a sea
 | `protocol.ts` | `--message-schema` | Board |
 | `information.ts` | `--probe` | Team |
 | `standing.ts` | `--claims standing` | Stop (and Activation for standing seats) |
-| `workspaces.ts` | `--workspaces`, `--merge-check`, `--hand-in-check`, `--merge-on` | Workspace |
+| `workspaces.ts`, `drive.ts` | `--workspaces`, `--merge-check`, `--hand-in-check`, `--merge-on` | Workspace |
 
 ## Rules for adding an option
 

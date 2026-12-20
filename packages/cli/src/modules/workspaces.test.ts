@@ -402,7 +402,7 @@ describe("--workspaces own", () => {
   it("is off unless asked, and says where a seat's changes go", () => {
     expect(parseWorkspaces(undefined, undefined)).toEqual({ kind: "shared", mergeCheck: null });
     expect(parseWorkspaces("own", "make check")).toEqual({ kind: "own", mergeCheck: "make check" });
-    expect(() => parseWorkspaces("mine", undefined)).toThrow("--workspaces must be shared or own");
+    expect(() => parseWorkspaces("mine", undefined)).toThrow("--workspaces must be shared, own or drive.");
     expect(() => parseWorkspaces(undefined, "make check")).toThrow("add --workspaces own");
     expect(parseWorkspaces("own", undefined, "make test")).toEqual({ kind: "own", mergeCheck: null, handInCheck: "make test" });
     expect(() => parseWorkspaces("shared", undefined, "make test")).toThrow("--hand-in-check runs on what the seats' turns merged");

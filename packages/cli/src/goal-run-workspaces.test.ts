@@ -1,10 +1,12 @@
 // @vitest-environment node
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -28,14 +30,24 @@ const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, 
 
 const cleanup: string[] = [];
 afterEach(async () => {
+  // --workspaces drive starts the drive and its daemons in the background: stop them by their folders first.
+  for (const path of cleanup) spawnSync("pkill", ["-f", path]);
   await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+});
+const DRIVE_CODE = fileURLToPath(new URL("../drive", import.meta.url));
+const python = spawnSync("python3", ["-c", "import sqlite3"]).status === 0;
+const freePort = () => new Promise<number>((resolve) => {
+  const server = createServer().listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as { port: number };
+    server.close(() => resolve(port));
+  });
 });
 
 /**
  * Two Codex seats with own workspaces against a fake Docker whose checks' container runs its git on this machine. `turn` is
  * what a seat's turn does in its copy; `parks` says whether that turn lasts until the run ends (and is cut short by it).
  */
-async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false, checks: [merge?: string, handIn?: string, on?: string] = []) {
+async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks: (name: string) => boolean = () => false, fails: (args: readonly string[]) => boolean = () => false, checks: [merge?: string, handIn?: string, on?: string] = [], kind: "own" | "drive" = "own") {
   const out = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-"));
   const workspace = await mkdtemp(join(tmpdir(), "sharednet-goal-workspaces-ws-"));
   cleanup.push(out, workspace, `${workspace}.seats`);
@@ -44,6 +56,9 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
   git(workspace, "add", "-A");
   git(workspace, "commit", "-q", "-m", "base");
   const seats = parseAgents(["codex:gpt-5.6-luna", "codex:gpt-5.6-luna"]);
+  // --workspaces drive: the checks' container's CLI folder and drive folder are this checkout's and the record's; its port a free one.
+  const port = kind === "drive" ? await freePort() : 0;
+  const drive = (script: string) => kind !== "drive" ? script : script.replaceAll("'/opt/sharednet/drive'", `'${DRIVE_CODE}'`).replaceAll("'/drive/", `'${out}/drive/`).replaceAll("127.0.0.1:7700", `127.0.0.1:${port}`).replaceAll("--port 7700", `--port ${port}`);
   const parked: Array<() => void> = [];
   const calls: string[][] = [];
   const requests: string[] = [];
@@ -65,7 +80,7 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
     }
     if (args[0] === "run" && args.includes("--rm") && args.includes("find")) return local(`find '${seatsDir}' -mindepth 1 -delete`);
     // The checks' container: its /workspace and /seats/<seat> are the test's directories.
-    if (group === containerName(ROOM) && command[0] === "sh") return local(command[2]!.replaceAll("'/workspace'", `'${workspace}'`).replaceAll("'/seats/", `'${seatsDir}/sim/`));
+    if (group === containerName(ROOM) && command[0] === "sh") return local(drive(command[2]!.replaceAll("'/workspace'", `'${workspace}'`).replaceAll("'/seats/", `'${seatsDir}/sim/`)));
     if (command[1] === "join") return ok(JSON.stringify({ member_id: member(name) }));
     if (command.includes("codex")) {
       await turn(name, join(`${workspace}.seats`, "sim", name));
@@ -93,7 +108,7 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
       return { items: said || parked.length < 2 ? [] : (said = true) && [line(3, "codex-1", "DONE"), line(4, "codex-2", "DONE")] };
     },
   } as unknown as ApiClient;
-  const modules = { ...DEFAULT_MODULES, workspaces: parseWorkspaces("own", ...checks) };
+  const modules = { ...DEFAULT_MODULES, workspaces: parseWorkspaces(kind, ...(kind === "own" ? checks : [undefined])) };
   const ran = await runGoal(client, "sni_owner-seat", "snk_owner-key", {
     plan: { image: DEFAULT_IMAGE, agents: seats, workspace, cli: { root: "/opt/cli", entry: "src/main.ts" }, codexAuth: { kind: "login", file: "/Users/someone/.codex/auth.json" }, claudeAuth: null },
     roomId: ROOM, inviteToken: "rit_invite", goal: "Find and fix the bugs.", goalSequence: 1, until: UNTIL, baseUrl: "http://127.0.0.1:3117", out, checkEveryMs: 60_000, quietChecks: true, modules,
@@ -101,9 +116,9 @@ async function ownRun(turn: (name: string, copy: string) => Promise<void>, parks
     ...FLAGS,
   }, { docker, now: () => new Date(AT), sleep: () => new Promise((resolve) => setTimeout(resolve, 1)), snapshot: null, stderr: () => undefined }).then(() => null, (error: unknown) => error);
   if (ran !== null) return { workspace, seats, calls, merges: [], told: [], modules, error: ran };
-  const merges = (await readFile(join(out, "merges.ndjson"), "utf8")).split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { seat: string; turn: number; outcome: string; total_ms: number; commit?: true });
+  const merges = (await readFile(join(out, "merges.ndjson"), "utf8")).split("\n").filter(Boolean).map((entry) => JSON.parse(entry) as { seat: string; turn: number; outcome: string; total_ms: number; commit?: true; output: string });
   const told = requests.filter((request) => request.includes("/owner-messages")).map((request) => (JSON.parse(request)[3] as { content: string; as: string }));
-  return { workspace, seats, calls, merges, told, modules, error: null };
+  return { workspace, out, seats, calls, merges, told, modules, error: null };
 }
 
 describe("goal run --workspaces own", () => {
@@ -202,5 +217,49 @@ describe("goal run --workspaces own", () => {
       return false;
     }, [`touch '${flags}/checking'; while [ ! -e '${flags}/again' ]; do sleep 0.02; done`, undefined, "commit"]);
     expect(merges.find((merge) => merge.commit)).toMatchObject({ seat: "codex-2", outcome: "merged" });
+  }, 30_000);
+});
+
+describe.skipIf(!python)("goal run --workspaces drive", () => {
+  /** Both seats' first turns write before either ends: under the drive a copy takes in what lands while its turn runs. */
+  const together = (write: (name: string) => string) => {
+    let written = 0;
+    let both: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => (both = resolve));
+    return async (name: string, copy: string) => {
+      if (written >= 2) return;
+      await writeFile(join(copy, "f.txt"), write(name));
+      if ((written += 1) === 2) both();
+      await ready;
+    };
+  };
+
+  it("gives the checks' container the drive, lands each turn file by file, tells a seat alone of the same lines, and leaves main the drive's head", async () => {
+    // Each seat's first turn changes the same line of f.txt.
+    const { workspace, out, seats, calls, merges, told, modules, error } = await ownRun(together((name) => `one\ntwo by ${name}\n`), () => false, () => false, [], "drive");
+    expect(error).toBeNull();
+    const runs = calls.filter((args) => args[0] === "run");
+    expect(runs.find((args) => args.includes(containerName(ROOM)))).toEqual(expect.arrayContaining([`${workspace}:/workspace`, "/opt/cli:/opt/sharednet:ro", `${out}/drive:/drive`]));
+    // One turn landed; the other met it on the same line, landed nothing, and was told alone.
+    const first = merges.slice(0, 2).sort((a, b) => a.outcome.localeCompare(b.outcome));
+    expect(first.map((merge) => merge.outcome)).toEqual(["conflict", "merged"]);
+    const [loser, winner] = [first[0]!.seat, first[1]!.seat];
+    expect(told).toHaveLength(1);
+    expect(told[0]!.content).toMatch(new RegExp(`^@${loser} your turn 1 did not land: someone else landed changes to the same lines of f\\.txt`, "u"));
+    // Main holds what landed, committed, once the run ends; the drive's database is in the record.
+    expect(await readFile(join(workspace, "f.txt"), "utf8")).toBe(`one\ntwo by ${winner}\n`);
+    // At the end the loser's copy still holds the markers, which do not land; the winner has nothing left.
+    expect(merges.slice(2).map((merge) => [merge.seat, merge.outcome]).sort()).toEqual([[loser, "refused"], [winner, "nothing"]].sort());
+    expect(git(workspace, "log", "--format=%s", "-1").trim()).toBe("The drive as the run ended");
+    await access(join(out, "drive", "drive.db"));
+    expect(openingPrompt({ seat: seats[0]!, seats, roomId: ROOM, goal: "g", goalSequence: 1, until: UNTIL, ...FLAGS, modules })).toContain("lands when your next turn ends");
+  }, 30_000);
+
+  it("merges turns that changed different lines of one file", async () => {
+    const { workspace, merges, told } = await ownRun(together((name) => name === "codex-1" ? "one by codex-1\ntwo\n" : "one\ntwo by codex-2\n"), () => false, () => false, [], "drive");
+    expect(merges.slice(0, 2).map((merge) => merge.outcome)).toEqual(["merged", "merged"]);
+    expect(merges.slice(0, 2).some((merge) => merge.output === "merged with others' landings: f.txt")).toBe(true);
+    expect(told).toEqual([]);
+    expect(await readFile(join(workspace, "f.txt"), "utf8")).toBe("one by codex-1\ntwo by codex-2\n");
   }, 30_000);
 });

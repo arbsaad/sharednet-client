@@ -15,7 +15,8 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "drive"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

@@ -771,6 +771,15 @@
     "docs/your-own-swarm.md",
     ".github/workflows/challenges-hand-in.yml",
     "scripts/challenges-hand-in.mjs",
-    "scripts/challenges-hand-in.test.mjs"
+    "scripts/challenges-hand-in.test.mjs",
+    "packages/cli/drive/odrive/__init__.py",
+    "packages/cli/drive/odrive/__main__.py",
+    "packages/cli/drive/odrive/check.py",
+    "packages/cli/drive/odrive/client.py",
+    "packages/cli/drive/odrive/merge.py",
+    "packages/cli/drive/odrive/mount.py",
+    "packages/cli/drive/odrive/server.py",
+    "packages/cli/src/modules/drive.ts",
+    "packages/cli/src/modules/drive.test.ts"
   ]
 }

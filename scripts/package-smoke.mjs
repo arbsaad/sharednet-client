@@ -32,10 +32,10 @@ try {
   const [pack] = JSON.parse(packed.stdout);
   assert.equal(pack.name, "sharednet");
   const files = pack.files.map(({ path }) => path);
-  for (const path of ["bin/sharednet.js", "dist/main.js", "dist/cli.js", "dist/cli.d.ts", "LICENSE", "package.json"]) {
+  for (const path of ["bin/sharednet.js", "dist/main.js", "dist/cli.js", "dist/cli.d.ts", "drive/odrive/__main__.py", "LICENSE", "package.json"]) {
     assert(files.includes(path), `Missing packaged entry: ${path}`);
   }
-  assert(files.every((path) => /^(?:bin\/sharednet\.js|dist\/(?:server\/|protocol\/|modules\/)?[\w-]+\.(?:js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(path)), "Unexpected tarball contents");
+  assert(files.every((path) => /^(?:bin\/sharednet\.js|dist\/(?:server\/|protocol\/|modules\/)?[\w-]+\.(?:js|d\.ts)|drive\/odrive\/\w+\.py|package\.json|README\.md|LICENSE)$/.test(path)), "Unexpected tarball contents");
   const tarball = join(artifacts, pack.filename);
   const consumer = join(scratch, "consumer");
   await mkdir(consumer);
