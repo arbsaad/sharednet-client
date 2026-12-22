@@ -1924,7 +1924,10 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
   const spent = new Set<string>();
   const checks = new Map<string, { passing: boolean; ranAt: number | null; fire: { exit_code: number; output: string; at: string } | null }>();
   for (const trigger of triggers) if (trigger.kind === "check") checks.set(trigger.label, { passing: false, ranAt: null, fire: null });
-  let pending: { wakeId: string; replyKey: string; reply: string | null; failures: number } | null = null;
+  // A reply waits together with the wake it answers. The poll goes on between its attempts, and what
+  // that brings was never handed to the command: it belongs to the next wake.
+  type Handed = { wake: Wake; asked: string | undefined; closes: boolean; spend: () => void };
+  let pending: { wakeId: string; replyKey: string; reply: (Handed & { content: string }) | null; failures: number } | null = null;
   const runs: SitRun[] = [];
   const summaryLabel = triggers.map((trigger) => trigger.label).join(" | ");
   if (command) log(`${verb}: ${summaryLabel} in ${state.room_id} as ${me}, from sequence ${cursor}\n`);
@@ -2074,7 +2077,7 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
               deadline,
             )
           ).filter((item) => !isOwn(item, me, state.member_id))
-        : batch;
+        : [...batch];
     const events: Array<Record<string, unknown>> = handed.map((item) => ({ kind: "message", ...item }));
     // The last line here that addressed this seat: what its reply answers.
     const asked = handed.filter((item) => item.mentions?.includes(me) || mentions(item.content, { memberId: me, name: myName })).at(-1);
@@ -2139,6 +2142,8 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
     }
 
     pending ??= { wakeId: wake.wake_id ?? "", replyKey: randomUUID(), reply: null, failures: 0 };
+    const handled: Handed = pending.reply ?? { wake, asked: asked?.id, closes: firedTriggers.some((trigger) => trigger.kind === "closed"), spend };
+    const { through } = handled.wake;
     let exitCode = 0;
     let replyMessageId: string | null = null;
     let status: SitRun["status"] = "ok";
@@ -2161,7 +2166,7 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
       if (result.stderr) log(result.stderr.endsWith("\n") ? result.stderr : `${result.stderr}\n`);
       exitCode = result.exitCode;
       if (exitCode !== 0) status = "failed";
-      else if (reply && result.stdout.trim().length > 0) pending.reply = result.stdout.trim();
+      else if (reply && result.stdout.trim().length > 0) pending.reply = { ...handled, content: result.stdout.trim() };
     }
     if (status === "ok" && pending.reply !== null) {
       try {
@@ -2169,7 +2174,7 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
           "POST",
           `/rooms/${encodeURIComponent(state.room_id)}/messages`,
           credential.member_token,
-          { content: pending.reply, ...(asked ? { reply_to_message_id: asked.id } : {}) },
+          { content: pending.reply.content, ...(pending.reply.asked ? { reply_to_message_id: pending.reply.asked } : {}) },
           { "idempotency-key": pending.replyKey },
         );
         replyMessageId = posted?.message?.id ?? null;
@@ -2180,19 +2185,19 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
     }
 
     if (status === "ok") {
-      if (cursor > persisted) await acknowledgeThrough(client, state.room_id, credential.member_token, cursor, sleep, dependencies, deadline);
-      persisted = cursor;
+      if (through > persisted) await acknowledgeThrough(client, state.room_id, credential.member_token, through, sleep, dependencies, deadline);
+      persisted = through;
       await writeProjectRoomState(dependencies.cwd, { ...state, last_sequence: persisted });
-      spend();
+      handled.spend();
     } else {
       pending.failures += 1;
     }
     const record: SitRun = {
       run: runs.length + 1,
-      trigger: fired[0]!,
-      fired,
+      trigger: handled.wake.fired[0]!,
+      fired: handled.wake.fired,
       wake_id: pending.wakeId,
-      messages: handed.length,
+      messages: handled.wake.messages.length,
       status,
       exit_code: exitCode,
       reply_message_id: replyMessageId,
@@ -2205,10 +2210,10 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
       room_id: state.room_id,
       member_id: state.member_id,
       wake_id: record.wake_id,
-      fired,
-      from: wake.from,
-      through: wake.through,
-      sequences: handed.map((item) => item.sequence),
+      fired: handled.wake.fired,
+      from: handled.wake.from,
+      through,
+      sequences: handled.wake.messages.map((item) => item.sequence),
       status,
       exit_code: exitCode,
       reply_message_id: replyMessageId,
@@ -2221,9 +2226,9 @@ async function sit(verb: "wait" | "watch", parsed: ParsedGuestArguments, depende
         "\n",
     );
     lastRunAt = dependencies.now().getTime();
-    const handledClose = status === "ok" && firedTriggers.some((trigger) => trigger.kind === "closed");
+    const handledClose = status === "ok" && handled.closes;
     if (status === "ok") {
-      batch = [];
+      batch = batch.filter((item) => item.sequence > through);
       pending = null;
     } else if (pending.failures >= maxFailures) {
       stopUnhandled(handed);

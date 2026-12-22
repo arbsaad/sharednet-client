@@ -1316,6 +1316,136 @@ describe("sharednet say and wait", () => {
       expect(await cursorOf(space)).toBe(2);
     });
 
+    it("hands the command what was said while its reply was being retried, instead of acknowledging it unseen", async () => {
+      const space = await joinedSpace();
+      const { calls, exec } = recorder({ exitCode: 0, stdout: "Got it.\n" });
+      const logFile = join(space.root, "watch.ndjson");
+      const result = await run(
+        ["watch", "--on", "message", "--run", "agent-turn", "--reply", "--max-runs", "3", "--log", logFile, "--json"],
+        space,
+        [
+          page([message(2, "first")]),
+          { status: 503, body: { error: { code: "service_unavailable", message: "x" } } },
+          page([message(3, "second")]),
+          { status: 201, body: { message: { ...own(4, "Got it."), id: "msg_reply00004" } } },
+          page([own(4, "Got it.")]),
+          { status: 201, body: { message: { ...own(5, "Got it."), id: "msg_reply00005" } } },
+        ],
+        {},
+        { exec },
+      );
+      expect(calls.map((call) => (call.input as any).messages.map((item: any) => item.sequence))).toEqual([[2], [3]]);
+      // The retried reply acknowledges what its command was handed, and no further.
+      expect(result.acks).toEqual([1, 2, 4]);
+      const runs = JSON.parse(result.stdout).runs;
+      expect(runs.map((r: any) => [r.status, r.messages, r.last_sequence])).toEqual([["reply_failed", 1, 1], ["ok", 1, 2], ["ok", 1, 4]]);
+      const logged = (await readFile(logFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+      expect(logged.map((entry) => [entry.status, entry.sequences, entry.through])).toEqual([["reply_failed", [2], 2], ["ok", [2], 2], ["ok", [3], 4]]);
+      expect(result.exitCode).toBe(0);
+    });
+
+    it("retries a reply with the same body, answering the line its command was asked, when a newer line addresses the seat", async () => {
+      const space = await joinedSpace();
+      const { calls, exec } = recorder({ exitCode: 0, stdout: "Done.\n" });
+      const asking = (sequence: number, content: string) => ({ ...message(sequence, content), mentions: [MEMBER_ID] }) as ReturnType<typeof message>;
+      const result = await run(
+        ["watch", "--on", "mention", "--run", "agent-turn", "--reply", "--max-runs", "3", "--json"],
+        space,
+        [
+          roomState("open"),
+          page([asking(2, "@claude-code take W3")]),
+          page([asking(2, "@claude-code take W3")]),
+          // The Room may have taken this one: only the answer to it was lost.
+          { error: new TypeError("fetch failed") },
+          page([asking(3, "@claude-code take W4")]),
+          page([asking(2, "@claude-code take W3"), asking(3, "@claude-code take W4")]),
+          { status: 201, body: { message: { ...own(4, "Done."), id: "msg_reply00004" } } },
+          page([]),
+          page([asking(3, "@claude-code take W4")]),
+          { status: 201, body: { message: { ...own(5, "Done."), id: "msg_reply00005" } } },
+        ],
+        {},
+        { exec },
+      );
+      const posts = result.requests.filter((request) => request.init.method === "POST" && request.url.endsWith("/messages"));
+      expect(posts.map((post) => JSON.parse(String(post.init.body)))).toEqual([
+        { content: "Done.", reply_to_message_id: "msg_0000000002" },
+        { content: "Done.", reply_to_message_id: "msg_0000000002" },
+        { content: "Done.", reply_to_message_id: "msg_0000000003" },
+      ]);
+      // One key names one body: the service answers a changed one with idempotency_conflict.
+      expect(posts[1]!.init.body).toBe(posts[0]!.init.body);
+      expect(header(posts[1]!, "idempotency-key")).toBe(header(posts[0]!, "idempotency-key"));
+      expect(header(posts[2]!, "idempotency-key")).not.toBe(header(posts[0]!, "idempotency-key"));
+      expect(calls.map((call) => call.env.SHAREDNET_REPLY_TO)).toEqual(["msg_0000000002", "msg_0000000003"]);
+      expect(result.exitCode).toBe(0);
+    });
+
+    it("keeps the lines between two matches of a filter for the command when the second match comes during a retry", async () => {
+      const space = await joinedSpace();
+      const { calls, exec } = recorder({ exitCode: 0, stdout: "Got it.\n" });
+      const result = await run(
+        ["watch", "--grep", "deploy", "--run", "agent-turn", "--reply", "--max-runs", "3", "--json"],
+        space,
+        [
+          page([message(2, "deploy one")]),
+          page([message(2, "deploy one")]),
+          { status: 503, body: { error: { code: "service_unavailable", message: "x" } } },
+          page([message(4, "deploy two")]),
+          page([message(2, "deploy one"), message(3, "wait for the tests"), message(4, "deploy two")]),
+          { status: 201, body: { message: { ...own(5, "Got it."), id: "msg_reply00005" } } },
+          page([]),
+          page([message(3, "wait for the tests"), message(4, "deploy two")]),
+          { status: 201, body: { message: { ...own(6, "Got it."), id: "msg_reply00006" } } },
+        ],
+        {},
+        { exec },
+      );
+      expect(calls.map((call) => (call.input as any).messages.map((item: any) => item.sequence))).toEqual([[2], [3, 4]]);
+      expect(result.acks).toEqual([1, 2, 4]);
+      expect(result.exitCode).toBe(0);
+    });
+
+    it("leaves a timer that came due during a retry for a run of its own", async () => {
+      const space = await joinedSpace();
+      let clock = Date.parse("2026-09-05T10:00:00.000Z");
+      const { calls, exec } = recorder({ exitCode: 0, stdout: "Got it.\n" });
+      const result = await run(
+        ["watch", "--on", "message", "--on", "after 10m", "--run", "agent-turn", "--reply", "--max-runs", "3", "--json"],
+        space,
+        [
+          page([message(2, "first")]),
+          { status: 503, body: { error: { code: "service_unavailable", message: "x" } }, entered: () => { clock += 11 * 60_000; } },
+          page([]),
+          { status: 201, body: { message: { ...own(3, "Got it."), id: "msg_reply00003" } } },
+          page([]),
+          { status: 201, body: { message: { ...own(4, "Got it."), id: "msg_reply00004" } } },
+        ],
+        {},
+        { exec, now: () => new Date(clock) },
+      );
+      expect(calls.map((call) => (call.input as any).fired)).toEqual([["message"], ["after 10m"]]);
+      expect(result.exitCode).toBe(0);
+    });
+
+    it("stops on --max-failures with every unhandled line named, the ones said during the retries too", async () => {
+      const space = await joinedSpace();
+      const { calls, exec } = recorder({ exitCode: 0, stdout: "Got it.\n" });
+      const unavailable = { status: 503, body: { error: { code: "service_unavailable", message: "x" } } };
+      const result = await run(
+        ["watch", "--on", "message", "--run", "agent-turn", "--reply", "--max-failures", "2", "--json"],
+        space,
+        [page([message(2, "first")]), unavailable, page([message(3, "second")]), unavailable],
+        {},
+        { exec },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("2 message(s) unhandled after 2 failed attempt(s), sequences 2-3. The cursor stays at 1");
+      expect(calls).toHaveLength(1);
+      expect(result.acks).toEqual([1]);
+      expect(await cursorOf(space)).toBe(1);
+    });
+
     it("has a reply answer the last handed line that addressed the seat, and leave one nobody asked unthreaded", async () => {
       const space = await joinedSpace();
       const { calls, exec } = recorder({ exitCode: 0, stdout: "Done.\n" });
