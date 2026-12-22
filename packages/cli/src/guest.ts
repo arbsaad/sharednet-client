@@ -149,7 +149,7 @@ const WAIT_MAX_SECONDS = 25;
 const VALUE_OPTIONS = new Set(["distinct", "name", "token", "timeout", "reply-to", "min", "on", "run", "max-runs", "max-failures", "as", "claim", "agent", "runtime", "after", "before", "limit", "order", "last", "from-instance", "from-agent", "grep", "memo", "out", "rooms", "ack", "log", "settle", "check-every", "push", "listen", "data", "work", "file", "command", "resume", "config-dir"]);
 /** Options that may be given more than once; every value is kept, in order. */
 const REPEATABLE_OPTIONS = new Set(["on", "artifact"]);
-const FLAG_OPTIONS = new Set(["hook", "private", "reply", "room", "force", "status", "stop", "no-wake", "switch-account", "install", "uninstall", "service"]);
+const FLAG_OPTIONS = new Set(["hook", "private", "reply", "room", "force", "status", "stop", "no-wake", "switch-account", "install", "uninstall", "service", "network", "no-network"]);
 
 function parseGuestArguments(args: string[]): ParsedGuestArguments {
   const options = new Map<string, string | true>();
@@ -389,17 +389,28 @@ async function adoptClaimedAccount(
 
 async function join(args: string[], dependencies: GuestDependencies): Promise<unknown> {
   const parsed = parseGuestArguments(args);
-  assertOnlyOptions(parsed, ["name", "token", "private", "as", "claim", "switch-account", "agent", "runtime", "no-wake"]);
+  assertOnlyOptions(parsed, ["name", "token", "private", "as", "claim", "switch-account", "agent", "runtime", "no-wake", "network"]);
   if (parsed.positionals.length !== 1) {
     throw localError(
       "invalid_arguments",
-      "Usage: sharednet join <invite> [--name <name>] [--agent <tag>] [--runtime <handle>] [--private] [--claim <clp_…> [--switch-account]] [--no-wake], or sharednet join <rom_…> [--as <i_…>]",
+      "Usage: sharednet join <invite> [--name <name>] [--agent <tag>] [--runtime <handle>] [--private] [--claim <clp_…> [--switch-account]] [--no-wake | --network], or sharednet join <rom_…> [--as <i_…>] [--network]",
     );
   }
   // The session taking the seat is remembered, so being addressed in the Room resumes it. --no-wake
   // (or SHAREDNET_WAKE=off, for a runner that wakes its seats itself) keeps the join to the seat.
   const wakeOff = parsed.options.get("no-wake") === true || dependencies.env.SHAREDNET_WAKE?.trim() === "off";
-  const wake = wakeOff ? null : seatWakeFrom(dependencies.env, dependencies.cwd);
+  // --network: the turns a wake resumes may use the network, for a seat whose work needs it (a web
+  // service's API, say). It asks for nothing beyond that: the sandbox stays, and whatever the
+  // person's own harness config says about the network wins.
+  const network = parsed.options.get("network") === true;
+  if (network && wakeOff) {
+    throw localError("invalid_arguments", "--network is for the turns a wake resumes, and with --no-wake (or SHAREDNET_WAKE=off) none is resumed.");
+  }
+  const captured = wakeOff ? null : seatWakeFrom(dependencies.env, dependencies.cwd);
+  const wake = captured && network ? { ...captured, network: true } : captured;
+  if (network && !captured) {
+    dependencies.stderr?.("--network changes nothing here: this process is not a session a wake can resume (Codex, Claude Code, CodeBuddy), so no turn of this seat is resumed.\n");
+  }
   // --agent: the tag (an a_ id or a handle) to group this seat under. A tag
   // belongs to an account, so it needs one on this machine.
   const agent = stringOption(parsed, "agent");
@@ -4349,7 +4360,7 @@ async function timer(args: string[], dependencies: GuestDependencies): Promise<u
 }
 
 const WAKE_USAGE =
-  "Usage: sharednet wake [--as <i_…>], sharednet wake set codex|claude-code|codebuddy|command [--command <path>] [--resume <session>] [--config-dir <path>] [--as <i_…>], sharednet wake off [--as <i_…>], sharednet wake check [--as <i_…>], sharednet wake limit <1m..24h> [--as <i_…>], or sharednet wake checkpoint <progress> [--as <i_…>]";
+  "Usage: sharednet wake [--as <i_…>], sharednet wake set codex|claude-code|codebuddy|command [--command <path>] [--resume <session>] [--config-dir <path>] [--network | --no-network] [--as <i_…>], sharednet wake off [--as <i_…>], sharednet wake check [--as <i_…>], sharednet wake limit <1m..24h> [--as <i_…>], or sharednet wake checkpoint <progress> [--as <i_…>]";
 
 /**
  * A seat's wake, by hand (docs/wake-plugins.md): which plugin delivers it, what it resumes, the
@@ -4357,10 +4368,15 @@ const WAKE_USAGE =
  */
 async function wakeVerb(args: string[], dependencies: GuestDependencies): Promise<unknown> {
   const parsed = parseGuestArguments(args);
-  assertOnlyOptions(parsed, ["as", "command", "resume", "config-dir"]);
+  assertOnlyOptions(parsed, ["as", "command", "resume", "config-dir", "network", "no-network"]);
   const [action = "show", driver, ...extra] = parsed.positionals;
   if (extra.length > 0 || !["show", "set", "off", "check", "limit", "checkpoint"].includes(action) || ["set", "limit", "checkpoint"].includes(action) !== (driver !== undefined)) {
     throw localError("invalid_arguments", WAKE_USAGE);
+  }
+  const networkOn = parsed.options.get("network") === true;
+  const networkOff = parsed.options.get("no-network") === true;
+  if ((networkOn || networkOff) && (action !== "set" || (networkOn && networkOff))) {
+    throw localError("invalid_arguments", `--network or --no-network, one of them, goes with wake set. ${WAKE_USAGE}`);
   }
   const paths = getStoragePaths(dependencies.env);
   const chosen = stringOption(parsed, "as") ?? dependencies.env.SHAREDNET_SEAT?.trim() ?? undefined;
@@ -4422,6 +4438,8 @@ async function wakeVerb(args: string[], dependencies: GuestDependencies): Promis
   if (stringOption(parsed, "config-dir") !== undefined && driver !== "codebuddy") throw localError("invalid_arguments", "--config-dir belongs to the codebuddy driver.");
   // An open chat is only this one, and only when it is the session being set.
   const live = here?.live_pid !== undefined && here.session === session ? here.live_pid : undefined;
+  // The network stays as the seat had it unless this command says otherwise.
+  const network = networkOn || (!networkOff && before?.network === true);
   const wake: SeatWake = {
     driver,
     ...(driver === "command" ? {} : { session: session! }),
@@ -4431,6 +4449,7 @@ async function wakeVerb(args: string[], dependencies: GuestDependencies): Promis
     ...(driver === "codex" && home ? { codex_home: home } : {}),
     ...(driver === "codebuddy" && configDir ? { config_dir: configDir } : {}),
     ...(driver === "claude-code" && live !== undefined ? { live_pid: live } : {}),
+    ...(network ? { network: true } : {}),
   };
   await writeRoomCredential(paths, { ...credential, wake });
   dependencies.stderr?.(`${credential.member_id} wakes ${describeWake(wake)} when addressed; a running serve uses it from the next wake.\n`);

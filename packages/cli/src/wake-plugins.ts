@@ -54,6 +54,7 @@ export function parseSeatWake(value: unknown): SeatWake | undefined {
     ...(validTurnLimit(record.turn_limit_ms) ? { turn_limit_ms: record.turn_limit_ms } : {}),
     ...(typeof live === "number" && Number.isSafeInteger(live) && live > 0 ? { live_pid: live } : {}),
     ...(driver === "codebuddy" && configDir ? { config_dir: configDir } : {}),
+    ...(record.network === true ? { network: true } : {}),
   };
 }
 

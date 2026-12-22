@@ -2128,6 +2128,40 @@ describe("sharednet say and wait", () => {
       }
     });
 
+    it("gives the woken turns of a seat joined with --network the network, through wake set, until --no-network", async () => {
+      const space = await workspace();
+      const result = await run(["join", PASTED_INVITE, "--network", "--json"], space, [joined([message(1, "Welcome")])], CODEX);
+      expect(result.exitCode).toBe(0);
+      expect((await credentialOf(space)).wake).toEqual({ driver: "codex", session: "019a-codex-thread", cwd: space.project, command: "codex", codex_home: "/codex-home", network: true });
+      // Like the session id, the choice is this machine's business.
+      expect(String(result.requests[0]!.init.body)).not.toContain("network");
+
+      // Setting the wake again keeps the network as the seat had it, unless the command says otherwise.
+      expect((await run(["wake", "set", "codex", "--json"], space, [], CODEX)).exitCode).toBe(0);
+      expect((await credentialOf(space)).wake.network).toBe(true);
+      expect((await run(["wake", "set", "codex", "--no-network", "--json"], space, [], CODEX)).exitCode).toBe(0);
+      expect((await credentialOf(space)).wake.network).toBeUndefined();
+      expect((await run(["wake", "set", "codex", "--network", "--json"], space, [], CODEX)).exitCode).toBe(0);
+      expect((await credentialOf(space)).wake.network).toBe(true);
+      for (const argv of [["wake", "set", "codex", "--network", "--no-network"], ["wake", "--network"], ["wake", "off", "--no-network"]]) {
+        const refused = await run([...argv, "--json"], space, [], CODEX);
+        expect(refused.exitCode).not.toBe(0);
+        expect(JSON.parse(refused.stderr).error.code).toBe("invalid_arguments");
+      }
+      expect((await credentialOf(space)).wake.network).toBe(true);
+
+      // A join that wakes nothing has no turn to give the network to.
+      const quiet = await workspace();
+      const refused = await run(["join", PASTED_INVITE, "--no-wake", "--network", "--json"], quiet, [], CODEX);
+      expect(JSON.parse(refused.stderr).error.code).toBe("invalid_arguments");
+      expect(refused.requests).toHaveLength(0);
+      const plain = await workspace();
+      const unwoken = await run(["join", PASTED_INVITE, "--network", "--json"], plain, [joined([message(1, "Welcome")])], { CLAUDE_SESSION_ID: "" });
+      expect(unwoken.exitCode).toBe(0);
+      expect(unwoken.stderr).toContain("--network changes nothing here");
+      expect((await credentialOf(plain)).wake).toBeUndefined();
+    });
+
     it("starts the wake service after a join, but not from inside a sandbox, and not a second one", async () => {
       const started: Array<{ logFile: string; env: Record<string, string | undefined> }> = [];
       const startWakeService = (input: { env: Record<string, string | undefined>; logFile: string }) => (started.push(input), 4242);

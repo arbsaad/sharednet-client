@@ -51,21 +51,40 @@ const QUEUE_LIMIT_MS = 30_000;
 const RETRY_MS = 10_000;
 
 /**
- * Whether the person chose a sandbox for Codex: a top-level `sandbox_mode` in its config.toml. A
- * profile's choice applies only to runs that name the profile, so it does not count.
+ * What the person's config.toml already chooses for a woken turn: `sandbox` when it names a
+ * top-level `sandbox_mode`; `network` when it names workspace-write's `network_access` (in the
+ * `[sandbox_workspace_write]` table, as a dotted key or in an inline table). A profile's choice
+ * applies only to runs that name the profile, so it does not count. What the config chooses is
+ * left to it; SharedNet fills in only what it leaves open.
  */
-export function codexSandboxChosen(codexHome: string): boolean {
+export function codexConfigChoices(codexHome: string): { sandbox: boolean; network: boolean } {
+  const chosen = { sandbox: false, network: false };
   let text: string;
   try {
     text = readFileSync(join(codexHome, "config.toml"), "utf8");
   } catch {
-    return false;
+    return chosen;
   }
+  let table = "";
   for (const line of text.split("\n")) {
-    if (/^\s*\[/.test(line)) return false;
-    if (/^\s*sandbox_mode\s*=/.test(line)) return true;
+    const header = /^\s*\[\s*([^\]]*?)\s*\]/.exec(line);
+    if (header) {
+      table = header[1]!;
+      continue;
+    }
+    if (table === "") {
+      if (/^\s*sandbox_mode\s*=/.test(line)) chosen.sandbox = true;
+      if (/^\s*sandbox_workspace_write\s*(\.\s*network_access\s*=|=.*\bnetwork_access\b)/.test(line)) chosen.network = true;
+    } else if (table === "sandbox_workspace_write" && /^\s*network_access\s*=/.test(line)) {
+      chosen.network = true;
+    }
   }
-  return false;
+  return chosen;
+}
+
+/** Whether the person chose a sandbox for Codex: a top-level `sandbox_mode` in its config.toml. */
+export function codexSandboxChosen(codexHome: string): boolean {
+  return codexConfigChoices(codexHome).sandbox;
 }
 
 function codexEnv(wake: SeatWake, env: Environment, memberId: string): Record<string, string> {
@@ -76,11 +95,17 @@ function codexEnv(wake: SeatWake, env: Environment, memberId: string): Record<st
 export function codexResume(wake: SeatWake, prompt: string, env: Environment, memberId: string, timeoutMs: number): TurnSpec {
   // The person's own sandbox, when they chose one. Otherwise `exec resume` would run read-only, which
   // is less than the session had: the default an interactive Codex session works in is
-  // workspace-write, so the woken turn gets that.
+  // workspace-write, so the woken turn gets that. workspace-write keeps the network off; a seat
+  // joined with --network gets it on, unless the config says how it should be.
   const home = wake.codex_home ?? env.CODEX_HOME?.trim() ?? join(env.HOME || homedir(), ".codex");
+  const chosen = codexConfigChoices(home);
+  const sandbox = [
+    ...(chosen.sandbox ? [] : ["-c", 'sandbox_mode="workspace-write"']),
+    ...(wake.network === true && !chosen.network ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
+  ];
   return {
     command: wake.command,
-    args: ["exec", "resume", "--json", "--skip-git-repo-check", ...(codexSandboxChosen(home) ? [] : ["-c", 'sandbox_mode="workspace-write"']), wake.session!, "-"],
+    args: ["exec", "resume", "--json", "--skip-git-repo-check", ...sandbox, wake.session!, "-"],
     cwd: wake.cwd,
     env: codexEnv(wake, env, memberId),
     input: prompt,

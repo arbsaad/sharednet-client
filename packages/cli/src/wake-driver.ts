@@ -45,6 +45,11 @@ export interface SeatWake {
    * which holds the session. A resume finds a session only under the directory it was made in.
    */
   config_dir?: string;
+  /**
+   * The turns a wake resumes may use the network (`join --network`, `wake set --network`). Only a
+   * sandbox that keeps it off by default reads this: Codex's workspace-write (wake-codex.ts).
+   */
+  network?: boolean;
 }
 
 /** What one wake is about: where it was said, by whom, and the two prompts a plugin may hand on. */

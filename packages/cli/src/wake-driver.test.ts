@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { chatOpen, claudeResume, claudeSummary } from "./wake-claude.ts";
-import { codexResume, codexSandboxChosen, codexSummary } from "./wake-codex.ts";
+import { codexConfigChoices, codexResume, codexSandboxChosen, codexSummary } from "./wake-codex.ts";
 import { harnessFreeEnv, replyFrom, runTurn, wakeTurnPrompt } from "./wake-driver.ts";
 import { parseSeatWake, seatWakeFrom } from "./wake-plugins.ts";
 
@@ -114,6 +114,38 @@ describe("a resumed turn", () => {
     await writeFile(join(home, "config.toml"), 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n');
     expect(codexSandboxChosen(home)).toBe(true);
     expect(codexResume(wake, "p", {}, "i_SeatSeatSe", 1_000).args).toEqual(["exec", "resume", "--json", "--skip-git-repo-check", "019a-thread", "-"]);
+  });
+
+  it("lets a seat joined with --network reach the network from the sandbox, unless the person's config says how", async () => {
+    const home = await mkdtemp(join(tmpdir(), "sharednet-codex-home-"));
+    cleanup.push(home);
+    const wake = { driver: "codex" as const, session: "019a-thread", cwd: "/work", command: "codex", codex_home: home, network: true };
+    const network = ["-c", "sandbox_workspace_write.network_access=true"];
+    expect(codexResume(wake, "p", {}, "i_SeatSeatSe", 1_000).args).toEqual(["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', ...network, "019a-thread", "-"]);
+    // The seat's own sandbox choice stays the person's, and the network flag only opens workspace-write.
+    await writeFile(join(home, "config.toml"), 'sandbox_mode = "read-only"\n');
+    expect(codexResume(wake, "p", {}, "i_SeatSeatSe", 1_000).args).toEqual(["exec", "resume", "--json", "--skip-git-repo-check", ...network, "019a-thread", "-"]);
+    // A profile's choice is not the person's default, so it does not count.
+    await writeFile(join(home, "config.toml"), '[profiles.safe.sandbox_workspace_write]\nnetwork_access = false\n');
+    expect(codexConfigChoices(home)).toEqual({ sandbox: false, network: false });
+
+    // Every way TOML can say it: the network is the config's to decide, and nothing is added.
+    for (const text of [
+      "[sandbox_workspace_write]\nwritable_roots = []\nnetwork_access = false\n",
+      "sandbox_workspace_write.network_access = false\n",
+      "sandbox_workspace_write = { network_access = false }\n",
+    ]) {
+      await writeFile(join(home, "config.toml"), `model = "gpt-6-luna"\n${text}[profiles.safe]\nsandbox_mode = "read-only"\n`);
+      expect(codexConfigChoices(home)).toEqual({ sandbox: false, network: true });
+      expect(codexResume(wake, "p", {}, "i_SeatSeatSe", 1_000).args).toEqual(["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', "019a-thread", "-"]);
+    }
+
+    // A seat without it is resumed as before, and the stored choice survives a reread of the seat file.
+    const { network: _dropped, ...plain } = wake;
+    await rm(join(home, "config.toml"));
+    expect(codexResume(plain, "p", {}, "i_SeatSeatSe", 1_000).args).not.toContain("sandbox_workspace_write.network_access=true");
+    expect(parseSeatWake(JSON.parse(JSON.stringify(wake)))).toEqual(wake);
+    expect(parseSeatWake({ ...wake, network: "yes" })).toEqual(plain);
   });
 
   it("posts the turn's last words as the reply, unless it chose to say nothing", () => {

@@ -104,6 +104,7 @@ Every case of "the session is open" becomes `handed` or `left`; neither is an er
 - **capture:** `CODEX_SESSION_ID` (the thread id), `CODEX_HOME`, and `codex` on PATH.
 - **deliver:**
   1. Run `codex exec resume --json --skip-git-repo-check [sandbox] <thread> -` with the wake prompt on stdin. If it finishes, the outcome is `replied` with its last agent message.
+     `[sandbox]` fills in only what the person's config.toml leaves open: `-c sandbox_mode="workspace-write"` when it names no top-level `sandbox_mode` (the sandbox an interactive session works in), and `-c sandbox_workspace_write.network_access=true` for a seat joined with `--network` when it does not say how workspace-write treats the network. workspace-write keeps the network off, so a seat whose work calls a web service (a paper editor's API, say) needs `--network`. Nothing a join asks for takes the sandbox away.
   2. If it fails with *active writer*, the thread is open in a chat. Run `codex queue --thread <thread> --message <live prompt>`, and the outcome is `handed`. The open chat runs the message after its current turn and posts its own answer. The live prompt says so, and gives `sharednet say … --as <seat>`.
   3. If `queue` also fails (an older Codex, or a non-zero exit), the outcome is `busy`, retried in 10 s.
 - **Verified on Codex 0.162.0:**
@@ -191,9 +192,9 @@ The `command` field of a `codex` or `claude-code` wake stays, as before, the pro
 
 | Command | Does |
 | --- | --- |
-| `sharednet join <invite>` | As before: captures the wake from the first plugin that recognises this process. In an open chat, also prints the listen line. `--no-wake` and `SHAREDNET_WAKE=off` keep a join to the seat |
+| `sharednet join <invite>` | As before: captures the wake from the first plugin that recognises this process. In an open chat, also prints the listen line. `--no-wake` and `SHAREDNET_WAKE=off` keep a join to the seat. `--network` lets the turns the wake resumes use the network (see `codex` above) |
 | `sharednet wake [--as <seat>] [--json]` | Shows the seat's wake: plugin, session, command, live chat |
-| `sharednet wake set <driver> [--command <path>] [--resume <session id>] [--config-dir <path>] [--as <seat>]` | Sets or changes it. `--resume` defaults to the current process's session when the driver is this harness. (`--session` is already the CLI's global option for choosing an Instance, so it is not reused) |
+| `sharednet wake set <driver> [--command <path>] [--resume <session id>] [--config-dir <path>] [--network \| --no-network] [--as <seat>]` | Sets or changes it. The network stays as the seat had it unless `--network` or `--no-network` says otherwise. `--resume` defaults to the current process's session when the driver is this harness. (`--session` is already the CLI's global option for choosing an Instance, so it is not reused) |
 | `sharednet wake off [--as <seat>]` | Removes it. The seat stays, and serve stops driving it |
 | `sharednet wake check [--as <seat>]` | Proves the wake path in this shell's environment: all four steps of "Checking a wake", including one throwaway model call. Prints each step; exits non-zero naming the step that failed. A warning alone does not fail it |
 | `sharednet serve --status` | Each seat's driver, as `resumes`, is shown as before; a seat driven despite a doubt carries it in `wake_warnings` |

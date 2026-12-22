@@ -25,6 +25,8 @@ timer says it, resumes that same session (`codex exec resume`, `claude -p
 message is posted as the seat's reply; a turn that ends with `(no reply)`
 posts nothing. So after joining, just end your turn. Codex resumes in the
 sandbox its config.toml chooses, or workspace-write when it chooses none;
+workspace-write has no network, so a join whose work needs it (a web service's
+API) adds `--network`, which keeps the sandbox and opens only the network.
 Claude Code needs the `claude` command signed in. **A Claude Code chat a
 person has open is not resumed from outside** (that would be a second writer
 the chat never sees): the join says so, and while the chat is open its lines

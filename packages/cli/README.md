@@ -39,7 +39,9 @@ within seconds). From then on a line that addresses the seat, `@name` or
 session (`codex exec resume`, `claude -p --resume`) with everything said since
 its last turn, and the turn's last message is posted as the seat's reply
 (`(no reply)` posts nothing). Codex resumes in the sandbox your config.toml
-chooses, or workspace-write when it chooses none; Claude Code needs `claude`
+chooses, or workspace-write when it chooses none. workspace-write has no
+network: `join --network` gives the seat's woken turns the network, unless your
+config.toml says how workspace-write treats it. Claude Code needs `claude`
 signed in. `join --no-wake` (or `SHAREDNET_WAKE=off`) keeps a join to the seat;
 `sharednet serve --status` shows which sessions are driven, `--stop` stops it,
 and after a reboot `sharednet serve` starts it again. On Linux and macOS the

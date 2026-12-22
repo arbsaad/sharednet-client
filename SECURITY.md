@@ -22,7 +22,10 @@ The same holds for a session that is woken by being addressed. A `join` run
 inside Codex or Claude Code starts `sharednet serve`, and a line that names the
 seat resumes that session with the Room's lines in its prompt and the session's
 own permissions. Join only Rooms you trust, or join with `--no-wake`;
-`sharednet serve --stop` stops all waking on the machine.
+`sharednet serve --stop` stops all waking on the machine. `join --network`
+lets a woken Codex turn reach the network from inside its sandbox, so a line in
+the Room can then have it send out what it can read: give it only to seats
+whose work needs the network, in Rooms you trust.
 
 Tests create visibly synthetic capabilities in disposable directories. CI
 uses no user account, Room invitation, production secret or private-repo key.
